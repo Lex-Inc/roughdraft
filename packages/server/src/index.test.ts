@@ -1049,4 +1049,262 @@ describe("createApp", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  describe("server authentication and route protection", () => {
+    const testToken = "test-secret-token";
+
+    it("allows public access to /api/status and advertises authTokenRequired", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+      });
+
+      const res = await request(app).get("/api/status");
+      expect(res.status).toBe(200);
+      expect(res.body.capabilities?.authTokenRequired).toBe(true);
+    });
+
+    it("rejects unauthenticated requests to protected API routes with 401", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+      });
+
+      const routes = [
+        request(app).get("/api/fs/list"),
+        request(app).get("/api/directories"),
+        request(app).get("/api/file-tree?projectPath=/tmp"),
+        request(app).get("/api/markdown-file?projectPath=/tmp&path=test.md"),
+        request(app).post("/api/launch").send({ path: "/tmp/test.md" }),
+        request(app).post("/api/review-events").send({ path: "test.md" }),
+        request(app).get("/api/open-requests"),
+      ];
+
+      for (const req of routes) {
+        const res = await req;
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({
+          error: "Unauthorized: valid token required",
+        });
+      }
+    });
+
+    it("rejects requests with an incorrect token", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+      });
+
+      const res = await request(app)
+        .get("/api/fs/list")
+        .set("Authorization", "Bearer invalid-token");
+      expect(res.status).toBe(401);
+    });
+
+    it("accepts requests with valid Authorization Bearer header", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+        homeDir,
+      });
+
+      const res = await request(app)
+        .get("/api/fs/list")
+        .set("Authorization", `Bearer ${testToken}`);
+      expect(res.status).toBe(200);
+    });
+
+    it("accepts requests with valid ?token= query parameter", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+        homeDir,
+      });
+
+      const res = await request(app).get(`/api/fs/list?token=${testToken}`);
+      expect(res.status).toBe(200);
+    });
+  });
+
+  describe("dual permitted vault roots and path security", () => {
+    let vaultProjects: string;
+    let vaultWork: string;
+
+    beforeEach(() => {
+      vaultProjects = fs.mkdtempSync(
+        path.join(os.tmpdir(), "rd-vault-projects-"),
+      );
+      vaultWork = fs.mkdtempSync(path.join(os.tmpdir(), "rd-vault-work-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(vaultProjects, { recursive: true, force: true });
+      fs.rmSync(vaultWork, { recursive: true, force: true });
+    });
+
+    it("returns virtual root containing only permitted roots when no path is provided", async () => {
+      const { app } = createApp({
+        permittedRoots: [vaultProjects, vaultWork],
+      });
+
+      const res = await request(app).get("/api/fs/list");
+      expect(res.status).toBe(200);
+      expect(res.body.displayPath).toBe("Vault Roots");
+      expect(res.body.parentPath).toBeNull();
+      expect(res.body.files).toEqual([]);
+      expect(res.body.directories).toHaveLength(2);
+      expect(res.body.directories.map((d: { path: string }) => d.path)).toEqual(
+        [vaultProjects, vaultWork],
+      );
+    });
+
+    it("rejects traversal and paths outside permitted roots with 403", async () => {
+      const { app } = createApp({
+        permittedRoots: [vaultProjects, vaultWork],
+      });
+
+      // Traversal attempt
+      const traversalRes = await request(app).get(
+        `/api/fs/list?path=${encodeURIComponent(path.join(vaultProjects, "../../etc"))}`,
+      );
+      expect(traversalRes.status).toBe(403);
+      expect(traversalRes.body.error).toContain("Access denied");
+
+      // Arbitrary path
+      const arbitraryRes = await request(app).get(
+        `/api/fs/list?path=${encodeURIComponent("/etc")}`,
+      );
+      expect(arbitraryRes.status).toBe(403);
+    });
+
+    it("rejects symlink escapes pointing outside permitted roots", async () => {
+      const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-outside-"));
+      fs.writeFileSync(path.join(outsideDir, "secret.md"), "# Secret\n");
+      const symlinkPath = path.join(vaultProjects, "escape-link");
+      fs.symlinkSync(outsideDir, symlinkPath);
+
+      try {
+        const { app } = createApp({
+          permittedRoots: [vaultProjects, vaultWork],
+        });
+
+        const res = await request(app).get(
+          `/api/fs/list?path=${encodeURIComponent(symlinkPath)}`,
+        );
+        expect(res.status).toBe(403);
+        expect(res.body.error).toContain("Access denied");
+      } finally {
+        fs.rmSync(outsideDir, { recursive: true, force: true });
+      }
+    });
+
+    it("allows reading directories and markdown files inside permitted roots", async () => {
+      fs.writeFileSync(path.join(vaultProjects, "notes.md"), "# Vault Notes\n");
+
+      const { app } = createApp({
+        permittedRoots: [vaultProjects, vaultWork],
+      });
+
+      const listRes = await request(app).get(
+        `/api/fs/list?path=${encodeURIComponent(vaultProjects)}`,
+      );
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.parentPath).toBe("");
+      expect(listRes.body.files).toEqual([
+        {
+          name: "notes.md",
+          path: path.join(vaultProjects, "notes.md"),
+          kind: "file",
+        },
+      ]);
+
+      const docRes = await request(app).get(
+        `/api/markdown-file?projectPath=${encodeURIComponent(vaultProjects)}&path=notes.md`,
+      );
+      expect(docRes.status).toBe(200);
+      expect(docRes.body.title).toBe("Vault Notes");
+    });
+
+    it("rejects markdown-file requests for projects outside permitted roots", async () => {
+      const outsideProject = fs.mkdtempSync(
+        path.join(os.tmpdir(), "rd-outside-proj-"),
+      );
+      fs.writeFileSync(path.join(outsideProject, "secret.md"), "# Secret\n");
+
+      try {
+        const { app } = createApp({
+          permittedRoots: [vaultProjects, vaultWork],
+        });
+
+        const res = await request(app).get(
+          `/api/markdown-file?projectPath=${encodeURIComponent(outsideProject)}&path=secret.md`,
+        );
+        expect(res.status).toBe(403);
+      } finally {
+        fs.rmSync(outsideProject, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("POST /api/launch remote launch endpoint", () => {
+    let vaultDir: string;
+
+    beforeEach(() => {
+      vaultDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-launch-vault-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(vaultDir, { recursive: true, force: true });
+    });
+
+    it("validates path requirement and markdown extension", async () => {
+      const { app } = createApp({ permittedRoots: [vaultDir] });
+
+      const noPath = await request(app).post("/api/launch").send({});
+      expect(noPath.status).toBe(400);
+
+      const notMd = await request(app)
+        .post("/api/launch")
+        .send({ path: "/something/file.txt" });
+      expect(notMd.status).toBe(400);
+    });
+
+    it("rejects non-existent files with 404", async () => {
+      const { app } = createApp({ permittedRoots: [vaultDir] });
+
+      const missing = await request(app)
+        .post("/api/launch")
+        .send({ path: path.join(vaultDir, "does-not-exist.md") });
+      expect(missing.status).toBe(404);
+    });
+
+    it("rejects files outside permitted roots with 403", async () => {
+      const outsideFile = path.join(os.tmpdir(), "outside.md");
+      fs.writeFileSync(outsideFile, "# Outside\n");
+
+      try {
+        const { app } = createApp({ permittedRoots: [vaultDir] });
+
+        const res = await request(app)
+          .post("/api/launch")
+          .send({ path: outsideFile });
+        expect(res.status).toBe(403);
+      } finally {
+        fs.rmSync(outsideFile, { force: true });
+      }
+    });
+
+    it("returns launch URL and dispatches open-request event to active listeners", async () => {
+      const filePath = path.join(vaultDir, "document.md");
+      fs.writeFileSync(filePath, "# Document\n");
+
+      const { app } = createApp({ permittedRoots: [vaultDir] });
+
+      const res = await request(app)
+        .post("/api/launch")
+        .set("Host", "192.168.2.70:4317")
+        .send({ path: filePath });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.path).toBe(filePath);
+      expect(res.body.url).toContain("http://192.168.2.70:4317/?path=");
+      expect(res.body.delivered).toBe(false);
+    });
+  });
 });

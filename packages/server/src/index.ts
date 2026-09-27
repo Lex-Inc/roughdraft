@@ -57,7 +57,14 @@ interface ProjectTreeListing {
   paths: string[];
 }
 
-interface CreateAppOptions {
+export const DEFAULT_PERMITTED_ROOTS = [
+  "/home/guid/CoS_brain/projects",
+  "/home/guid/CoS_brain/work",
+] as const;
+
+export const ROUGHDRAFT_VAULT_ROOT_ENV = "ROUGHDRAFT_VAULT_ROOT";
+
+export interface CreateAppOptions {
   port?: number;
   projectDir?: string;
   serverRoot?: string;
@@ -67,6 +74,9 @@ interface CreateAppOptions {
   fetchImpl?: typeof fetch;
   packageName?: string;
   remoteDocumentToken?: string;
+  authToken?: string;
+  permittedRoots?: string[];
+  enforcePermittedRoots?: boolean;
 }
 
 interface CreateAppResult {
@@ -398,15 +408,99 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   const serverRoot = path.resolve(options.serverRoot ?? defaultServerRoot);
   const staticDirPath = options.staticDirPath ?? staticDir;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const authToken =
+    typeof options.authToken === "string" && options.authToken.length > 0
+      ? options.authToken
+      : null;
   const remoteDocumentToken =
     typeof options.remoteDocumentToken === "string" &&
     options.remoteDocumentToken.length > 0
       ? options.remoteDocumentToken
-      : null;
+      : authToken;
+
+  const rawVaultRoots = process.env[ROUGHDRAFT_VAULT_ROOT_ENV];
+  const activePermittedRoots: readonly string[] | null = options.permittedRoots
+    ? options.permittedRoots.map((r) => path.resolve(r))
+    : options.enforcePermittedRoots
+      ? DEFAULT_PERMITTED_ROOTS.map((r) => path.resolve(r))
+      : rawVaultRoots
+        ? rawVaultRoots
+            .split(",")
+            .map((r) => path.resolve(r.trim()))
+            .filter(Boolean)
+        : null;
   const app = express();
   const openRequestClients = new Set<OpenRequestClient>();
   const reviewEvents = new ReviewEventQueue();
   const remoteSessions = new Map<string, RemoteSession>();
+
+  function isAuthorized(req: Request): boolean {
+    if (!authToken) return true;
+
+    const header =
+      typeof req.headers.authorization === "string"
+        ? req.headers.authorization
+        : "";
+    if (header.startsWith("Bearer ")) {
+      const supplied = header.slice("Bearer ".length).trim();
+      if (supplied === authToken) return true;
+    }
+
+    const queryToken =
+      typeof req.query.token === "string" ? req.query.token.trim() : "";
+    return queryToken === authToken;
+  }
+
+  function isPathInsideRoot(
+    canonicalTarget: string,
+    canonicalRoot: string,
+  ): boolean {
+    if (canonicalTarget === canonicalRoot) return true;
+    const rel = path.relative(canonicalRoot, canonicalTarget);
+    return !rel.startsWith("..") && !path.isAbsolute(rel);
+  }
+
+  function ensureAllowedVaultPath(targetPath: string): string | null {
+    if (!activePermittedRoots || activePermittedRoots.length === 0) {
+      return path.resolve(targetPath);
+    }
+
+    const resolved = path.resolve(targetPath);
+    let canonical = resolved;
+    try {
+      canonical = fs.realpathSync(resolved);
+    } catch {
+      let current = path.dirname(resolved);
+      const trail: string[] = [path.basename(resolved)];
+      let found = false;
+      while (current !== path.dirname(current)) {
+        try {
+          const realParent = fs.realpathSync(current);
+          canonical = path.join(realParent, ...trail);
+          found = true;
+          break;
+        } catch {
+          trail.unshift(path.basename(current));
+          current = path.dirname(current);
+        }
+      }
+      if (!found) {
+        canonical = resolved;
+      }
+    }
+
+    const isAllowed = activePermittedRoots.some((root) => {
+      let canonicalRoot: string;
+      try {
+        canonicalRoot = fs.realpathSync(root);
+      } catch {
+        canonicalRoot = path.resolve(root);
+      }
+      return isPathInsideRoot(canonical, canonicalRoot);
+    });
+
+    return isAllowed ? canonical : null;
+  }
 
   function isAuthorizedRemoteDocumentRequest(req: Request): boolean {
     if (!remoteDocumentToken) return true;
@@ -453,6 +547,19 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
 
   app.use(express.json({ limit: "50mb" }));
 
+  app.use("/api", (req, res, next) => {
+    if (!authToken) return next();
+    if (req.path === "/status") return next();
+
+    if (isAuthorized(req)) {
+      return next();
+    }
+
+    res.status(401).json({
+      error: "Unauthorized: valid token required",
+    });
+  });
+
   function requestedProjectPath(req: Request): string | null {
     const queryPath =
       typeof req.query.projectPath === "string"
@@ -478,6 +585,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     }
 
     const resolvedProjectDir = path.resolve(nextProjectPath);
+    if (activePermittedRoots) {
+      const safeProjectDir = ensureAllowedVaultPath(resolvedProjectDir);
+      if (!safeProjectDir) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return null;
+      }
+    }
+
     const mustExist = options?.mustExist ?? true;
 
     if (mustExist && !isExistingDirectory(resolvedProjectDir)) {
@@ -506,6 +623,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     if (!absolutePath?.toLowerCase().endsWith(".md")) {
       res.status(404).json({ error: "Markdown file not found" });
       return null;
+    }
+
+    if (activePermittedRoots) {
+      const safeFilePath = ensureAllowedVaultPath(absolutePath);
+      if (!safeFilePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return null;
+      }
     }
 
     if (!fs.existsSync(absolutePath)) {
@@ -815,6 +942,7 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
         fileSystemBrowsing: true,
         remoteDocuments: true,
         remoteDocumentTokenRequired: remoteDocumentToken !== null,
+        ...(authToken !== null ? { authTokenRequired: true } : {}),
       },
     });
   });
@@ -866,6 +994,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
       return;
     }
 
+    if (activePermittedRoots && targetPath) {
+      const safePath = ensureAllowedVaultPath(targetPath);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+    }
+
     const matchingClient = Array.from(openRequestClients)
       .reverse()
       .find((client) => client.path === targetPath);
@@ -882,6 +1020,68 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
       })}\n\n`,
     );
     res.json({ delivered: true });
+  });
+
+  app.post("/api/launch", (req, res) => {
+    const requestedPath = req.body?.path;
+    if (
+      !requestedPath ||
+      typeof requestedPath !== "string" ||
+      requestedPath.trim().length === 0
+    ) {
+      res.status(400).json({ error: "path is required" });
+      return;
+    }
+
+    const resolved = path.resolve(requestedPath.trim());
+    if (!resolved.toLowerCase().endsWith(".md")) {
+      res.status(400).json({ error: "Path must be a Markdown file (.md)" });
+      return;
+    }
+
+    if (activePermittedRoots) {
+      const safePath = ensureAllowedVaultPath(resolved);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+    }
+
+    if (!fs.existsSync(resolved)) {
+      res.status(404).json({ error: "Markdown file not found" });
+      return;
+    }
+
+    const host = req.get("host");
+    const protocol = req.protocol || "http";
+    const targetUrl = host
+      ? `${protocol}://${host}/?path=${encodeURIComponent(resolved)}`
+      : `/?path=${encodeURIComponent(resolved)}`;
+
+    const matchingClient = Array.from(openRequestClients).reverse()[0];
+    let delivered = false;
+    if (matchingClient) {
+      try {
+        matchingClient.response.write(
+          `event: open-request\ndata: ${JSON.stringify({
+            path: resolved,
+            url: targetUrl,
+          })}\n\n`,
+        );
+        delivered = true;
+      } catch {
+        delivered = false;
+      }
+    }
+
+    res.json({
+      ok: true,
+      url: targetUrl,
+      path: resolved,
+      delivered,
+    });
   });
 
   app.post("/api/remote-document", (req, res) => {
@@ -1096,6 +1296,42 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.get("/api/directories", (req, res) => {
+    if (activePermittedRoots && activePermittedRoots.length > 0) {
+      const rawPath =
+        typeof req.query.path === "string" ? req.query.path.trim() : "";
+      if (!rawPath) {
+        res.json({
+          path: "",
+          parentPath: null,
+          directories: activePermittedRoots.map((root) => ({
+            name: path.basename(root),
+            path: root,
+          })),
+        });
+        return;
+      }
+
+      const safePath = ensureAllowedVaultPath(rawPath);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+
+      if (!isExistingDirectory(safePath)) {
+        res.status(404).json({ error: "Directory not found" });
+        return;
+      }
+
+      const listing = listDirectories(safePath);
+      if (activePermittedRoots.some((r) => r === safePath)) {
+        listing.parentPath = null;
+      }
+      res.json(listing);
+      return;
+    }
+
     const requestedPath =
       typeof req.query.path === "string" && req.query.path.trim().length > 0
         ? path.resolve(req.query.path)
@@ -1110,6 +1346,76 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.get("/api/fs/list", (req, res) => {
+    if (activePermittedRoots && activePermittedRoots.length > 0) {
+      const rawPath =
+        typeof req.query.path === "string" ? req.query.path.trim() : "";
+      if (!rawPath || rawPath === "/" || rawPath === "~") {
+        const directories: FileSystemEntry[] = activePermittedRoots.map(
+          (root) => ({
+            name: path.basename(root),
+            path: root,
+            kind: "directory",
+          }),
+        );
+        res.json({
+          path: "",
+          displayPath: "Vault Roots",
+          parentPath: null,
+          directories,
+          files: [],
+        });
+        return;
+      }
+
+      const safePath = ensureAllowedVaultPath(rawPath);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+
+      if (!fs.existsSync(safePath)) {
+        res.status(404).json({ error: "Directory not found" });
+        return;
+      }
+
+      if (!isExistingDirectory(safePath)) {
+        res.status(400).json({ error: "Path is not a directory" });
+        return;
+      }
+
+      try {
+        const isAtRoot = activePermittedRoots.some((r) => r === safePath);
+        const listing = listFileSystem(
+          safePath,
+          isAtRoot ? safePath : path.dirname(safePath),
+        );
+        if (isAtRoot) {
+          listing.parentPath = "";
+          listing.displayPath = path.basename(safePath);
+        } else {
+          const parentAllowed = ensureAllowedVaultPath(path.dirname(safePath));
+          listing.parentPath = parentAllowed ? path.dirname(safePath) : "";
+          const matchedRoot = activePermittedRoots.find((r) =>
+            isPathInsideRoot(safePath, r),
+          );
+          if (matchedRoot) {
+            const rel = path.relative(path.dirname(matchedRoot), safePath);
+            listing.displayPath = rel.split(path.sep).join("/");
+          }
+        }
+        res.json(listing);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Failed to read directory listing";
+        res.status(500).json({ error: message });
+      }
+      return;
+    }
+
     const requestedPath =
       typeof req.query.path === "string" && req.query.path.trim().length > 0
         ? path.resolve(req.query.path)
@@ -1152,6 +1458,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     }
 
     const absolutePath = path.resolve(requestedPath);
+    if (activePermittedRoots) {
+      const safePath = ensureAllowedVaultPath(absolutePath);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+    }
+
     if (!isExistingDirectory(absolutePath)) {
       res.status(404).json({ error: "Directory not found" });
       return;
@@ -1173,6 +1489,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     }
 
     const absolutePath = path.resolve(requestedPath);
+    if (activePermittedRoots) {
+      const safePath = ensureAllowedVaultPath(absolutePath);
+      if (!safePath) {
+        res
+          .status(403)
+          .json({ error: "Access denied: path outside permitted vault roots" });
+        return;
+      }
+    }
+
     ensureDirectoryExists(absolutePath);
 
     res.status(201).json({
@@ -1244,25 +1570,37 @@ export async function createServer(
   projectDir?: string,
 ): Promise<void> {
   const bindHosts = resolveBindHosts();
-  const remoteDocumentToken = process.env[ROUGHDRAFT_TOKEN_ENV] ?? "";
+  const token = process.env[ROUGHDRAFT_TOKEN_ENV] ?? "";
+  const isNonLoopback = hasNonLoopbackHost(bindHosts);
 
-  if (hasNonLoopbackHost(bindHosts) && remoteDocumentToken.length === 0) {
+  if (isNonLoopback && token.length === 0) {
     throw new Error(
       [
         `Roughdraft refuses to bind ${bindHosts.join(", ")} without a token.`,
-        "Non-loopback bindings expose the remote-document endpoints, which can",
-        "rewrite files on every connected CLI machine. Set ROUGHDRAFT_TOKEN to",
-        "a strong secret and pass the same value to your CLI before retrying,",
+        "Non-loopback bindings expose the API and filesystem endpoints.",
+        "Set ROUGHDRAFT_TOKEN to a strong secret before retrying,",
         "or remove ROUGHDRAFT_BIND_HOST to keep loopback-only.",
       ].join(" "),
     );
   }
 
+  const rawVaultRoots = process.env[ROUGHDRAFT_VAULT_ROOT_ENV];
+  const permittedRoots = rawVaultRoots
+    ? rawVaultRoots
+        .split(",")
+        .map((h) => path.resolve(h.trim()))
+        .filter(Boolean)
+    : isNonLoopback
+      ? DEFAULT_PERMITTED_ROOTS.map((r) => path.resolve(r))
+      : undefined;
+
   const { app } = createApp({
     port,
     projectDir,
-    remoteDocumentToken:
-      remoteDocumentToken.length > 0 ? remoteDocumentToken : undefined,
+    authToken: token.length > 0 ? token : undefined,
+    remoteDocumentToken: token.length > 0 ? token : undefined,
+    permittedRoots,
+    enforcePermittedRoots: isNonLoopback,
   });
   const listeningHosts: string[] = [];
 

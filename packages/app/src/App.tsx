@@ -43,8 +43,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./components/ui/dialog";
+import { Input } from "./components/ui/input";
 import { DocumentWorkspace } from "./DocumentWorkspace";
-import { detectBackend } from "./detect-backend";
+import {
+  detectBackend,
+  getStoredToken,
+  setStoredToken,
+} from "./detect-backend";
+import { ApiBackend } from "./api-backend";
 import {
   getCommentAnchorMeasurements,
   groupCommentAnchorMeasurements,
@@ -1495,6 +1501,9 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [isReAuthModalOpen, setIsReAuthModalOpen] = useState(false);
+  const [enteredToken, setEnteredToken] = useState("");
+  const [authRetryKey, setAuthRetryKey] = useState(0);
   const [documentEditorViewMode, setDocumentEditorViewMode] = useState(() =>
     getDocumentEditorViewModeFromLocation("rich-text"),
   );
@@ -1549,6 +1558,10 @@ export function App() {
     if (requestedPathState.rawPath) {
       sourceUrl.searchParams.set("path", requestedPathState.rawPath);
     }
+    const token = getStoredToken();
+    if (token) {
+      sourceUrl.searchParams.set("token", token);
+    }
 
     const source = new EventSource(`${sourceUrl.pathname}${sourceUrl.search}`);
     const handleOpenRequest = (event: Event) => {
@@ -1577,6 +1590,7 @@ export function App() {
   }, [requestedPathState.rawPath]);
 
   useEffect(() => {
+    void authRetryKey;
     let cancelled = false;
 
     const initialize = async () => {
@@ -1587,6 +1601,10 @@ export function App() {
       try {
         const detectedBackend = await detectBackend();
         if (cancelled) return;
+
+        detectedBackend.onUnauthorized?.(() => {
+          setIsReAuthModalOpen(true);
+        });
 
         setBackend(detectedBackend);
 
@@ -1630,6 +1648,13 @@ export function App() {
         if (cancelled) return;
 
         console.error("Failed to open markdown file:", error);
+        if (
+          (error as { status?: number })?.status === 401 ||
+          (error as Error)?.message?.includes("401") ||
+          (error as Error)?.message?.toLowerCase().includes("unauthorized")
+        ) {
+          setIsReAuthModalOpen(true);
+        }
         setActiveDocumentPath(null);
         setLoadError("Could not open that markdown file.");
         setLoading(false);
@@ -1642,6 +1667,7 @@ export function App() {
       cancelled = true;
     };
   }, [
+    authRetryKey,
     loadDocument,
     requestedPathState.documentPath,
     requestedPathState.projectPath,
@@ -1898,29 +1924,98 @@ export function App() {
     [],
   );
 
+  const handleReAuthSubmit = useCallback(
+    (event?: React.FormEvent) => {
+      event?.preventDefault();
+      const trimmedToken = enteredToken.trim();
+      if (!trimmedToken) return;
+
+      setStoredToken(trimmedToken);
+      if (backend instanceof ApiBackend) {
+        backend.setAuthToken(trimmedToken);
+      }
+      setIsReAuthModalOpen(false);
+      setEnteredToken("");
+      setAuthRetryKey((prev) => prev + 1);
+    },
+    [backend, enteredToken],
+  );
+
+  const reAuthModal = (
+    <Dialog open={isReAuthModalOpen} onOpenChange={setIsReAuthModalOpen}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleReAuthSubmit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>Authentication Required</DialogTitle>
+            <DialogDescription>
+              Please enter your access token to connect to Roughdraft.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Input
+              type="password"
+              placeholder="Enter access token"
+              value={enteredToken}
+              onChange={(e) => setEnteredToken(e.target.value)}
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsReAuthModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!enteredToken.trim()}>
+              Save Token &amp; Retry
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (loading) {
     return (
-      <div
-        className="h-screen bg-[#FCFCFC] dark:bg-background"
-        aria-hidden="true"
-      />
+      <>
+        <div
+          className="h-screen bg-[#FCFCFC] dark:bg-background"
+          aria-hidden="true"
+        />
+        {reAuthModal}
+      </>
     );
   }
 
   if (isRoughdraftFlavoredMarkdownRoute) {
-    return <RoughdraftFlavoredMarkdownPage />;
+    return (
+      <>
+        <RoughdraftFlavoredMarkdownPage />
+        {reAuthModal}
+      </>
+    );
   }
 
   if (isPreviewRoute) {
-    return <PreviewPage />;
+    return (
+      <>
+        <PreviewPage />
+        {reAuthModal}
+      </>
+    );
   }
 
   if (!requestedPathState.rawPath || loadError) {
     return (
-      <Homepage
-        message={loadError ?? <HomepageSubtitle />}
-        updateStatus={updateStatus}
-      />
+      <>
+        <Homepage
+          message={loadError ?? <HomepageSubtitle />}
+          updateStatus={updateStatus}
+        />
+        {reAuthModal}
+      </>
     );
   }
 
@@ -1959,6 +2054,7 @@ export function App() {
         onCompleteReview={handleCompleteReview}
         backend={backend}
       />
+      {reAuthModal}
     </main>
   );
 }

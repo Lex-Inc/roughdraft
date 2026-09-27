@@ -47,6 +47,7 @@ export interface BackendInfo {
   projectPath?: string;
   sessionId?: string;
   originPath?: string;
+  token?: string;
 }
 
 export interface StorageBackend {
@@ -69,5 +70,6 @@ export interface StorageBackend {
   getReviewWatchStatus?(relativePath: string): Promise<ReviewWatchStatus>;
   saveAsset(file: File): Promise<StoredAsset>;
   resolveFileUrl(path: string): string | null;
+  onUnauthorized?(handler: () => void): () => void;
   openProject(path: string): Promise<void>;
 }

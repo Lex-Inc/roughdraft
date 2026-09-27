@@ -10,13 +10,69 @@ interface StatusPayload {
   capabilities?: { remoteDocuments?: boolean };
 }
 
+export const ROUGHDRAFT_STORAGE_TOKEN_KEY = "roughdraft_token";
+
+export function getStoredToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return (
+      window.localStorage.getItem(ROUGHDRAFT_STORAGE_TOKEN_KEY)?.trim() ?? ""
+    );
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const trimmed = token.trim();
+    if (trimmed.length > 0) {
+      window.localStorage.setItem(ROUGHDRAFT_STORAGE_TOKEN_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(ROUGHDRAFT_STORAGE_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function clearStoredToken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(ROUGHDRAFT_STORAGE_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function ingestAndScrubTokenFromUrl(): string {
+  if (typeof window === "undefined") return "";
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get("token")?.trim();
+
+  if (urlToken && urlToken.length > 0) {
+    setStoredToken(urlToken);
+    try {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("token");
+      window.history.replaceState({}, document.title, cleanUrl.toString());
+    } catch {
+      // Ignore history errors in non-browser or test environments
+    }
+    return urlToken;
+  }
+
+  return getStoredToken();
+}
+
 export async function detectBackend(): Promise<StorageBackend> {
   if (import.meta.env.VITE_PREVIEW_WEB === "1") {
     return new LocalStorageBackend();
   }
 
   const sessionId = readSessionIdFromUrl();
-  const token = readTokenFromUrl();
+  const token = ingestAndScrubTokenFromUrl();
 
   let statusPayload: StatusPayload | null = null;
 
@@ -47,6 +103,7 @@ export async function detectBackend(): Promise<StorageBackend> {
           ? "Open a markdown file"
           : "Markdown file on disk",
         projectPath: statusPayload.projectDir,
+        token: token || undefined,
       });
     }
   }
@@ -59,10 +116,4 @@ function readSessionIdFromUrl(): string | null {
   const params = new URLSearchParams(window.location.search);
   const session = params.get("session")?.trim();
   return session && session.length > 0 ? session : null;
-}
-
-function readTokenFromUrl(): string {
-  if (typeof window === "undefined") return "";
-  const params = new URLSearchParams(window.location.search);
-  return params.get("token")?.trim() ?? "";
 }
