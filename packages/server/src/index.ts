@@ -434,6 +434,16 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   const reviewEvents = new ReviewEventQueue();
   const remoteSessions = new Map<string, RemoteSession>();
 
+  function allowsQueryTokenAuth(req: Request): boolean {
+    if (req.method !== "GET") return false;
+    const p = req.path || "";
+    return (
+      p === "/open-requests" ||
+      p.endsWith("/open-requests") ||
+      p.endsWith("/events")
+    );
+  }
+
   function isAuthorized(req: Request): boolean {
     if (!authToken) return true;
 
@@ -446,9 +456,13 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
       if (supplied === authToken) return true;
     }
 
-    const queryToken =
-      typeof req.query.token === "string" ? req.query.token.trim() : "";
-    return queryToken === authToken;
+    if (allowsQueryTokenAuth(req)) {
+      const queryToken =
+        typeof req.query.token === "string" ? req.query.token.trim() : "";
+      return queryToken === authToken;
+    }
+
+    return false;
   }
 
   function isPathInsideRoot(
@@ -549,7 +563,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
 
   app.use("/api", (req, res, next) => {
     if (!authToken) return next();
-    if (req.path === "/status") return next();
 
     if (isAuthorized(req)) {
       return next();

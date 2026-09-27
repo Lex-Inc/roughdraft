@@ -105,12 +105,14 @@ describe("detect-backend token handling", () => {
     expect(token).toBe("existing-token");
   });
 
-  it("detectBackend passes stored token to ApiBackend", async () => {
+  it("detectBackend passes stored token to ApiBackend and sends Authorization header to /api/status", async () => {
     setStoredToken("auth-token-456");
 
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    let capturedHeaders: HeadersInit | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.includes("/api/status")) {
+        capturedHeaders = init?.headers;
         return new Response(
           JSON.stringify({
             backend: "local-files",
@@ -126,5 +128,21 @@ describe("detect-backend token handling", () => {
     const backend = await detectBackend();
     expect(backend).toBeInstanceOf(ApiBackend);
     expect(backend.info.token).toBe("auth-token-456");
+    expect((capturedHeaders as Record<string, string>).Authorization).toBe(
+      "Bearer auth-token-456",
+    );
+  });
+
+  it("detectBackend throws 401 error when /api/status returns 401", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({ error: "Unauthorized: valid token required" }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    await expect(detectBackend()).rejects.toThrow(
+      "Unauthorized: valid token required",
+    );
   });
 });

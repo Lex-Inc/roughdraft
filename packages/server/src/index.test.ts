@@ -1053,14 +1053,42 @@ describe("createApp", () => {
   describe("server authentication and route protection", () => {
     const testToken = "test-secret-token";
 
-    it("allows public access to /api/status and advertises authTokenRequired", async () => {
+    it("requires valid Authorization Bearer token for /api/status when authToken is configured", async () => {
       const { app } = createApp({
         authToken: testToken,
       });
 
-      const res = await request(app).get("/api/status");
+      const unauthenticated = await request(app).get("/api/status");
+      expect(unauthenticated.status).toBe(401);
+      expect(unauthenticated.body).toEqual({
+        error: "Unauthorized: valid token required",
+      });
+
+      const invalidToken = await request(app)
+        .get("/api/status")
+        .set("Authorization", "Bearer invalid-token");
+      expect(invalidToken.status).toBe(401);
+
+      const queryToken = await request(app).get(
+        `/api/status?token=${testToken}`,
+      );
+      expect(queryToken.status).toBe(401);
+
+      const res = await request(app)
+        .get("/api/status")
+        .set("Authorization", `Bearer ${testToken}`);
       expect(res.status).toBe(200);
       expect(res.body.capabilities?.authTokenRequired).toBe(true);
+    });
+
+    it("allows unauthenticated /api/status access when no authToken is configured", async () => {
+      const { app } = createApp({
+        homeDir,
+      });
+
+      const res = await request(app).get("/api/status");
+      expect(res.status).toBe(200);
+      expect(res.body.capabilities?.authTokenRequired).toBeUndefined();
     });
 
     it("rejects unauthenticated requests to protected API routes with 401", async () => {
@@ -1069,6 +1097,7 @@ describe("createApp", () => {
       });
 
       const routes = [
+        request(app).get("/api/status"),
         request(app).get("/api/fs/list"),
         request(app).get("/api/directories"),
         request(app).get("/api/file-tree?projectPath=/tmp"),
@@ -1110,14 +1139,67 @@ describe("createApp", () => {
       expect(res.status).toBe(200);
     });
 
-    it("accepts requests with valid ?token= query parameter", async () => {
+    it("rejects ?token= query parameter on normal JSON API routes", async () => {
       const { app } = createApp({
         authToken: testToken,
         homeDir,
       });
 
-      const res = await request(app).get(`/api/fs/list?token=${testToken}`);
-      expect(res.status).toBe(200);
+      const statusRes = await request(app).get(
+        `/api/status?token=${testToken}`,
+      );
+      expect(statusRes.status).toBe(401);
+
+      const fsListRes = await request(app).get(
+        `/api/fs/list?token=${testToken}`,
+      );
+      expect(fsListRes.status).toBe(401);
+
+      const directoriesRes = await request(app).get(
+        `/api/directories?token=${testToken}`,
+      );
+      expect(directoriesRes.status).toBe(401);
+
+      const launchRes = await request(app)
+        .post(`/api/launch?token=${testToken}`)
+        .send({ path: "/tmp/test.md" });
+      expect(launchRes.status).toBe(401);
+    });
+
+    it("accepts ?token= query parameter on browser SSE routes (/events and /api/open-requests)", async () => {
+      const { app } = createApp({
+        authToken: testToken,
+        homeDir,
+      });
+
+      const server = app.listen(0);
+      try {
+        const port = (server.address() as AddressInfo).port;
+
+        // open-requests without token fails with 401
+        const noTokenRes = await fetch(
+          `http://127.0.0.1:${port}/api/open-requests`,
+        );
+        expect(noTokenRes.status).toBe(401);
+
+        // open-requests with invalid token fails with 401
+        const badTokenRes = await fetch(
+          `http://127.0.0.1:${port}/api/open-requests?token=wrong`,
+        );
+        expect(badTokenRes.status).toBe(401);
+
+        // open-requests with valid query token succeeds with 200 text/event-stream
+        const sseRes = await fetch(
+          `http://127.0.0.1:${port}/api/open-requests?token=${testToken}`,
+        );
+        expect(sseRes.status).toBe(200);
+        expect(sseRes.headers.get("content-type")).toContain(
+          "text/event-stream",
+        );
+        await sseRes.body?.cancel();
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
   });
 
