@@ -1,0 +1,27 @@
+[Unit]
+Description=Roughdraft Markdown Review Server
+Documentation=https://github.com/common-guid/roughdraft
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=guid
+Group=guid
+WorkingDirectory=/home/guid/projects/roughdraft
+EnvironmentFile=/etc/roughdraft/roughdraft.env
+ExecStart=/usr/bin/node packages/server/dist/child.js --port 4317
+Restart=always
+RestartSec=5s
+TimeoutStopSec=10s
+
+# Process & Sandbox Hardening
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/guid/CoS_brain/projects /home/guid/CoS_brain/work /home/guid/.roughdraft
+PrivateTmp=true
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

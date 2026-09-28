@@ -5,7 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createApp } from "./index";
+import { createApp, createServer, ROUGHDRAFT_TOKEN_ENV } from "./index";
+import { ROUGHDRAFT_BIND_HOST_ENV, ROUGHDRAFT_PORT_ENV } from "./network";
+import { findAvailablePort } from "./ports";
 
 describe("createApp", () => {
   let projectDir: string;
@@ -1387,6 +1389,88 @@ describe("createApp", () => {
       expect(res.body.path).toBe(filePath);
       expect(res.body.url).toContain("http://192.168.2.70:4317/?path=");
       expect(res.body.delivered).toBe(false);
+    });
+  });
+
+  describe("createServer foreground service lifecycle", () => {
+    let originalEnv: NodeJS.ProcessEnv;
+
+    beforeEach(() => {
+      originalEnv = { ...process.env };
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+    });
+
+    it("starts foreground server, resolves listening hosts, and shuts down cleanly via close()", async () => {
+      const port = await findAvailablePort(18500);
+      const instance = await createServer(port, projectDir);
+
+      try {
+        expect(instance.port).toBe(port);
+        expect(instance.listeningHosts).toContain("127.0.0.1");
+        expect(instance.servers.length).toBeGreaterThan(0);
+
+        const res = await fetch(`http://127.0.0.1:${port}/api/status`);
+        expect(res.status).toBe(200);
+        const data = (await res.json()) as { backend?: string };
+        expect(data).toHaveProperty("backend", "local-files");
+      } finally {
+        await instance.close();
+      }
+
+      await expect(
+        fetch(`http://127.0.0.1:${port}/api/status`, {
+          signal: AbortSignal.timeout(500),
+        }),
+      ).rejects.toThrow();
+    });
+
+    it("honors ROUGHDRAFT_PORT environment variable when port argument is omitted", async () => {
+      const port = await findAvailablePort(18600);
+      process.env[ROUGHDRAFT_PORT_ENV] = String(port);
+
+      const instance = await createServer(undefined, projectDir);
+      try {
+        expect(instance.port).toBe(port);
+        const res = await fetch(`http://127.0.0.1:${port}/api/status`);
+        expect(res.status).toBe(200);
+      } finally {
+        await instance.close();
+      }
+    });
+
+    it("refuses to bind non-loopback host without ROUGHDRAFT_TOKEN", async () => {
+      process.env[ROUGHDRAFT_BIND_HOST_ENV] = "192.168.1.100,127.0.0.1";
+      delete process.env[ROUGHDRAFT_TOKEN_ENV];
+
+      await expect(createServer(18700, projectDir)).rejects.toThrow(
+        /Roughdraft refuses to bind.*without a token/,
+      );
+    });
+
+    it("binds and enforces token authentication when non-loopback binding and token are configured", async () => {
+      const port = await findAvailablePort(18800);
+      const secret = "test-phase5-auth-token-12345";
+      // Use loopback in bind host so test runner can always bind without network errors
+      process.env[ROUGHDRAFT_BIND_HOST_ENV] = "127.0.0.1";
+      process.env[ROUGHDRAFT_TOKEN_ENV] = secret;
+
+      const instance = await createServer(port, projectDir);
+      try {
+        // Without token: 401
+        const unauthRes = await fetch(`http://127.0.0.1:${port}/api/status`);
+        expect(unauthRes.status).toBe(401);
+
+        // With Bearer token: 200
+        const authRes = await fetch(`http://127.0.0.1:${port}/api/status`, {
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+        expect(authRes.status).toBe(200);
+      } finally {
+        await instance.close();
+      }
     });
   });
 });

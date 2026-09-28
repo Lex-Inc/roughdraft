@@ -1,14 +1,18 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "./index.js";
-import { ROUGHDRAFT_DEFAULT_PORT } from "./network.js";
+import { resolvePort, ROUGHDRAFT_DEFAULT_PORT } from "./network.js";
 
-interface ParsedArgs {
+export interface ParsedChildArgs {
   port: number;
   projectDir?: string;
 }
 
-function parseArgs(argv: string[]): ParsedArgs {
-  let port = ROUGHDRAFT_DEFAULT_PORT;
+export function parseChildArgs(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): ParsedChildArgs {
+  let port = resolvePort(env, ROUGHDRAFT_DEFAULT_PORT);
   let projectDir: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -40,12 +44,28 @@ function parseArgs(argv: string[]): ParsedArgs {
   return { port, projectDir };
 }
 
-try {
-  const { port, projectDir } = parseArgs(process.argv.slice(2));
+export async function runChild(
+  argv: string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  const { port, projectDir } = parseChildArgs(argv, env);
   await createServer(port, projectDir);
-} catch (error) {
-  console.error(
-    error instanceof Error ? error.message : "Failed to start Roughdraft.",
-  );
-  process.exit(1);
+}
+
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  !process.argv[1].includes("vitest") &&
+  (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) ||
+    process.argv[1].endsWith("/child.js") ||
+    process.argv[1].endsWith("/child.ts"));
+
+if (isDirectExecution) {
+  try {
+    await runChild();
+  } catch (error) {
+    console.error(
+      error instanceof Error ? error.message : "Failed to start Roughdraft.",
+    );
+    process.exit(1);
+  }
 }

@@ -1,14 +1,31 @@
-export { ROUGHDRAFT_DEFAULT_PORT } from "../defaults.mjs";
+import { ROUGHDRAFT_DEFAULT_PORT } from "../defaults.mjs";
+export { ROUGHDRAFT_DEFAULT_PORT };
 export const ROUGHDRAFT_BIND_HOST = "127.0.0.1";
 export const ROUGHDRAFT_LOOPBACK_HOSTS = ["127.0.0.1", "::1"] as const;
 export const ROUGHDRAFT_PUBLIC_HOST = "localhost";
 
 export const ROUGHDRAFT_BIND_HOST_ENV = "ROUGHDRAFT_BIND_HOST";
+export const ROUGHDRAFT_PORT_ENV = "ROUGHDRAFT_PORT";
 
 const LOOPBACK_HOST_NAMES = new Set<string>([
   ...ROUGHDRAFT_LOOPBACK_HOSTS,
   "localhost",
 ]);
+
+export function parsePort(
+  value: string | undefined,
+  defaultPort: number = ROUGHDRAFT_DEFAULT_PORT,
+): number {
+  const parsed = Number.parseInt(value || "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultPort;
+}
+
+export function resolvePort(
+  env: NodeJS.ProcessEnv = process.env,
+  fallback: number = ROUGHDRAFT_DEFAULT_PORT,
+): number {
+  return parsePort(env[ROUGHDRAFT_PORT_ENV] || env.PORT, fallback);
+}
 
 export function resolveBindHosts(
   env: NodeJS.ProcessEnv = process.env,

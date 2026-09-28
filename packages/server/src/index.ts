@@ -14,6 +14,7 @@ import {
   ROUGHDRAFT_DEFAULT_PORT,
   ROUGHDRAFT_PUBLIC_HOST,
   resolveBindHosts,
+  resolvePort,
 } from "./network.js";
 import { ReviewEventQueue } from "./review-events.js";
 import { resolveUpdateStatus } from "./update-status.js";
@@ -1578,11 +1579,20 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
 
 export const ROUGHDRAFT_TOKEN_ENV = "ROUGHDRAFT_TOKEN";
 
+export interface ServerInstance {
+  close: () => Promise<void>;
+  servers: import("node:http").Server[];
+  listeningHosts: string[];
+  port: number;
+}
+
 export async function createServer(
-  port = ROUGHDRAFT_DEFAULT_PORT,
+  port?: number,
   projectDir?: string,
-): Promise<void> {
+): Promise<ServerInstance> {
   const bindHosts = resolveBindHosts();
+  const effectivePort =
+    port ?? resolvePort(process.env, ROUGHDRAFT_DEFAULT_PORT);
   const token = process.env[ROUGHDRAFT_TOKEN_ENV] ?? "";
   const isNonLoopback = hasNonLoopbackHost(bindHosts);
 
@@ -1608,7 +1618,7 @@ export async function createServer(
       : undefined;
 
   const { app } = createApp({
-    port,
+    port: effectivePort,
     projectDir,
     authToken: token.length > 0 ? token : undefined,
     remoteDocumentToken: token.length > 0 ? token : undefined,
@@ -1616,6 +1626,7 @@ export async function createServer(
     enforcePermittedRoots: isNonLoopback,
   });
   const listeningHosts: string[] = [];
+  const httpServers: import("node:http").Server[] = [];
 
   await Promise.all(
     bindHosts.map(
@@ -1635,8 +1646,9 @@ export async function createServer(
             reject(error);
           });
 
-          server.listen(port, host, () => {
+          server.listen(effectivePort, host, () => {
             listeningHosts.push(host);
+            httpServers.push(server);
             resolve();
           });
         }),
@@ -1649,8 +1661,44 @@ export async function createServer(
     );
   }
 
+  for (const host of listeningHosts) {
+    console.log(`  Roughdraft listening at http://${host}:${effectivePort}`);
+  }
   console.log(
-    `\n  Roughdraft running at http://${ROUGHDRAFT_PUBLIC_HOST}:${port}`,
+    `\n  Roughdraft running at http://${ROUGHDRAFT_PUBLIC_HOST}:${effectivePort}`,
   );
   console.log("  No active project is stored on the server.\n");
+
+  let isClosed = false;
+  const close = async (): Promise<void> => {
+    if (isClosed) return;
+    isClosed = true;
+    process.removeListener("SIGTERM", onSignal);
+    process.removeListener("SIGINT", onSignal);
+    await Promise.all(
+      httpServers.map(
+        (s) =>
+          new Promise<void>((resolve) => {
+            s.close(() => resolve());
+            s.closeIdleConnections?.();
+          }),
+      ),
+    );
+  };
+
+  const onSignal = () => {
+    void close().then(() => {
+      process.exit(0);
+    });
+  };
+
+  process.once("SIGTERM", onSignal);
+  process.once("SIGINT", onSignal);
+
+  return {
+    close,
+    servers: httpServers,
+    listeningHosts,
+    port: effectivePort,
+  };
 }

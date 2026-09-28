@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   ROUGHDRAFT_BIND_HOST_ENV,
+  ROUGHDRAFT_DEFAULT_PORT,
   ROUGHDRAFT_LOOPBACK_HOSTS,
+  ROUGHDRAFT_PORT_ENV,
   hasNonLoopbackHost,
   isLoopbackHost,
+  parsePort,
   resolveBindHosts,
+  resolvePort,
 } from "./network";
 
 describe("resolveBindHosts", () => {
@@ -72,5 +76,48 @@ describe("hasNonLoopbackHost", () => {
   it("returns true when any host is non-loopback", () => {
     expect(hasNonLoopbackHost(["127.0.0.1", "0.0.0.0"])).toBe(true);
     expect(hasNonLoopbackHost(["100.73.51.106"])).toBe(true);
+  });
+});
+
+describe("parsePort", () => {
+  it("parses valid positive integer ports", () => {
+    expect(parsePort("4317")).toBe(4317);
+    expect(parsePort("8080")).toBe(8080);
+  });
+
+  it("falls back to defaultPort for undefined, empty, or invalid input", () => {
+    expect(parsePort(undefined)).toBe(ROUGHDRAFT_DEFAULT_PORT);
+    expect(parsePort("")).toBe(ROUGHDRAFT_DEFAULT_PORT);
+    expect(parsePort("not-a-port")).toBe(ROUGHDRAFT_DEFAULT_PORT);
+    expect(parsePort("-5")).toBe(ROUGHDRAFT_DEFAULT_PORT);
+    expect(parsePort("0")).toBe(ROUGHDRAFT_DEFAULT_PORT);
+    expect(parsePort("invalid", 9000)).toBe(9000);
+  });
+});
+
+describe("resolvePort", () => {
+  it("returns default port when no environment variables are set", () => {
+    expect(resolvePort({})).toBe(ROUGHDRAFT_DEFAULT_PORT);
+  });
+
+  it("reads ROUGHDRAFT_PORT from environment", () => {
+    expect(resolvePort({ [ROUGHDRAFT_PORT_ENV]: "5000" })).toBe(5000);
+  });
+
+  it("falls back to PORT if ROUGHDRAFT_PORT is absent", () => {
+    expect(resolvePort({ PORT: "6000" })).toBe(6000);
+  });
+
+  it("prefers ROUGHDRAFT_PORT over PORT", () => {
+    expect(
+      resolvePort({
+        [ROUGHDRAFT_PORT_ENV]: "5000",
+        PORT: "6000",
+      }),
+    ).toBe(5000);
+  });
+
+  it("uses provided fallback when input is invalid", () => {
+    expect(resolvePort({ [ROUGHDRAFT_PORT_ENV]: "bad" }, 8888)).toBe(8888);
   });
 });
