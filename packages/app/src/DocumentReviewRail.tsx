@@ -94,7 +94,7 @@ function railLayoutItemStyle(
   return layout === "anchored" ? { top: railTop } : undefined;
 }
 
-function getSuggestionPreview(suggestion: CriticChangeRailItem) {
+export function getSuggestionPreview(suggestion: CriticChangeRailItem) {
   const oldText = suggestion.oldText.trim();
   const newText = suggestion.newText.trim();
 
@@ -104,7 +104,7 @@ function getSuggestionPreview(suggestion: CriticChangeRailItem) {
   return oldText || newText || "Changed text";
 }
 
-function getSuggestionRootComment(
+export function getSuggestionRootComment(
   suggestion: CriticChangeRailItem,
 ): CriticComment {
   return {
@@ -140,7 +140,7 @@ function renderQuotedSuggestionText(text: string, fallback: string) {
   );
 }
 
-function SuggestionCommentContent({
+export function SuggestionCommentContent({
   suggestion,
 }: {
   suggestion: CriticChangeRailItem;
