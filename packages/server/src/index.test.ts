@@ -821,119 +821,52 @@ describe("createApp", () => {
     expect(put.status).toBe(404);
   });
 
-  it("requires a bearer token on remote-document JSON routes when a token is configured", async () => {
+  it("allows anonymous access on remote-document JSON routes without token", async () => {
     const { app } = createApp({
       homeDir,
       staticDirPath: projectDir,
-      remoteDocumentToken: "secret-token",
     });
 
-    const noToken = await request(app).post("/api/remote-document").send({
+    const createRes = await request(app).post("/api/remote-document").send({
       sessionId: "auth-1",
       originPath: "/work/a.md",
       content: "x",
     });
-    expect(noToken.status).toBe(401);
+    expect(createRes.status).toBe(201);
 
-    const wrongToken = await request(app)
-      .post("/api/remote-document")
-      .set("Authorization", "Bearer wrong-token")
-      .send({
-        sessionId: "auth-1",
-        originPath: "/work/a.md",
-        content: "x",
-      });
-    expect(wrongToken.status).toBe(401);
-
-    const queryToken = await request(app)
-      .post("/api/remote-document")
-      .query({ token: "secret-token" })
-      .send({
-        sessionId: "auth-1",
-        originPath: "/work/a.md",
-        content: "x",
-      });
-    expect(queryToken.status).toBe(401);
-
-    const ok = await request(app)
-      .post("/api/remote-document")
-      .set("Authorization", "Bearer secret-token")
-      .send({
-        sessionId: "auth-1",
-        originPath: "/work/a.md",
-        content: "x",
-      });
-    expect(ok.status).toBe(201);
-
-    const getWithQueryToken = await request(app)
-      .get("/api/remote-document/auth-1")
-      .query({ token: "secret-token" });
-    expect(getWithQueryToken.status).toBe(401);
-
-    const getWithHeader = await request(app)
-      .get("/api/remote-document/auth-1")
-      .set("Authorization", "Bearer secret-token");
-    expect(getWithHeader.status).toBe(200);
-
-    const putWithQueryToken = await request(app)
-      .put("/api/remote-document/auth-1")
-      .query({ token: "secret-token" })
-      .send({ content: "mutated" });
-    expect(putWithQueryToken.status).toBe(401);
-
-    const unchanged = await request(app)
-      .get("/api/remote-document/auth-1")
-      .set("Authorization", "Bearer secret-token");
-    expect(unchanged.body.content).toBe("x");
+    const getRes = await request(app).get("/api/remote-document/auth-1");
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.content).toBe("x");
   });
 
-  it("accepts ?token= query for the SSE endpoint when a token is configured", async () => {
+  it("allows anonymous access to the remote-document SSE endpoint without token", async () => {
     const { app } = createApp({
       homeDir,
       staticDirPath: projectDir,
-      remoteDocumentToken: "secret-token",
     });
 
     await request(app)
       .post("/api/remote-document")
-      .set("Authorization", "Bearer secret-token")
-      .send({ sessionId: "sse-auth", originPath: "/a.md", content: "x" });
+      .send({ sessionId: "sse-anon", originPath: "/a.md", content: "x" });
 
     const server = app.listen(0);
     try {
       const port = (server.address() as AddressInfo).port;
 
-      const noToken = await fetch(
-        `http://127.0.0.1:${port}/api/remote-document/sse-auth/events?role=viewer`,
+      const anonRes = await fetch(
+        `http://127.0.0.1:${port}/api/remote-document/sse-anon/events?role=viewer`,
       );
-      expect(noToken.status).toBe(401);
-
-      const queryToken = await fetch(
-        `http://127.0.0.1:${port}/api/remote-document/sse-auth/events?role=viewer&token=secret-token`,
-      );
-      expect(queryToken.status).toBe(200);
-      await queryToken.body?.cancel();
+      expect(anonRes.status).toBe(200);
+      await anonRes.body?.cancel();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 
-  it("advertises whether a remote-document token is required in /api/status", async () => {
-    const noTokenApp = createApp({ homeDir, staticDirPath: projectDir });
-    const noTokenStatus = await request(noTokenApp.app).get("/api/status");
-    expect(noTokenStatus.body.capabilities.remoteDocumentTokenRequired).toBe(
-      false,
-    );
-
-    const tokenApp = createApp({
-      homeDir,
-      staticDirPath: projectDir,
-      remoteDocumentToken: "secret-token",
-    });
-    const tokenStatus = await request(tokenApp.app).get("/api/status");
-    expect(tokenStatus.body.capabilities.remoteDocumentTokenRequired).toBe(
-      true,
-    );
+  it("advertises remoteDocumentTokenRequired: false in /api/status", async () => {
+    const { app } = createApp({ homeDir, staticDirPath: projectDir });
+    const status = await request(app).get("/api/status");
+    expect(status.body.capabilities.remoteDocumentTokenRequired).toBe(false);
   });
 
   it("returns 503 when PUT lands with no active CLI session listener", async () => {
@@ -1052,125 +985,79 @@ describe("createApp", () => {
     }
   });
 
-  describe("server authentication and route protection", () => {
-    const testToken = "test-secret-token";
-
-    it("requires valid Authorization Bearer token for /api/status when authToken is configured", async () => {
-      const { app } = createApp({
-        authToken: testToken,
-      });
-
-      const unauthenticated = await request(app).get("/api/status");
-      expect(unauthenticated.status).toBe(401);
-      expect(unauthenticated.body).toEqual({
-        error: "Unauthorized: valid token required",
-      });
-
-      const invalidToken = await request(app)
-        .get("/api/status")
-        .set("Authorization", "Bearer invalid-token");
-      expect(invalidToken.status).toBe(401);
-
-      const queryToken = await request(app).get(
-        `/api/status?token=${testToken}`,
-      );
-      expect(queryToken.status).toBe(401);
-
-      const res = await request(app)
-        .get("/api/status")
-        .set("Authorization", `Bearer ${testToken}`);
-      expect(res.status).toBe(200);
-      expect(res.body.capabilities?.authTokenRequired).toBe(true);
-    });
-
-    it("allows unauthenticated /api/status access when no authToken is configured", async () => {
+  describe("anonymous server access and route protection", () => {
+    it("allows anonymous /api/status access without token", async () => {
       const { app } = createApp({
         homeDir,
       });
 
       const res = await request(app).get("/api/status");
       expect(res.status).toBe(200);
+      expect(res.body.backend).toBe("local-files");
+      expect(res.body.stateless).toBe(true);
+      expect(res.body.capabilities?.remoteDocumentTokenRequired).toBe(false);
       expect(res.body.capabilities?.authTokenRequired).toBeUndefined();
     });
 
-    it("rejects unauthenticated requests to protected API routes with 401", async () => {
+    it("allows anonymous access to filesystem routes without token", async () => {
       const { app } = createApp({
-        authToken: testToken,
-      });
-
-      const routes = [
-        request(app).get("/api/status"),
-        request(app).get("/api/fs/list"),
-        request(app).get("/api/directories"),
-        request(app).get("/api/file-tree?projectPath=/tmp"),
-        request(app).get("/api/markdown-file?projectPath=/tmp&path=test.md"),
-        request(app).post("/api/launch").send({ path: "/tmp/test.md" }),
-        request(app).post("/api/review-events").send({ path: "test.md" }),
-        request(app).get("/api/open-requests"),
-      ];
-
-      for (const req of routes) {
-        const res = await req;
-        expect(res.status).toBe(401);
-        expect(res.body).toEqual({
-          error: "Unauthorized: valid token required",
-        });
-      }
-    });
-
-    it("rejects requests with an incorrect token", async () => {
-      const { app } = createApp({
-        authToken: testToken,
-      });
-
-      const res = await request(app)
-        .get("/api/fs/list")
-        .set("Authorization", "Bearer invalid-token");
-      expect(res.status).toBe(401);
-    });
-
-    it("accepts requests with valid Authorization Bearer header", async () => {
-      const { app } = createApp({
-        authToken: testToken,
         homeDir,
       });
-
-      const res = await request(app)
-        .get("/api/fs/list")
-        .set("Authorization", `Bearer ${testToken}`);
-      expect(res.status).toBe(200);
-    });
-
-    it("rejects ?token= query parameter on normal JSON API routes", async () => {
-      const { app } = createApp({
-        authToken: testToken,
-        homeDir,
-      });
-
-      const statusRes = await request(app).get(
-        `/api/status?token=${testToken}`,
-      );
-      expect(statusRes.status).toBe(401);
 
       const fsListRes = await request(app).get(
-        `/api/fs/list?token=${testToken}`,
+        `/api/fs/list?path=${encodeURIComponent(projectDir)}`,
       );
-      expect(fsListRes.status).toBe(401);
+      expect(fsListRes.status).toBe(200);
 
-      const directoriesRes = await request(app).get(
-        `/api/directories?token=${testToken}`,
+      const dirsRes = await request(app).get(
+        `/api/directories?path=${encodeURIComponent(projectDir)}`,
       );
-      expect(directoriesRes.status).toBe(401);
+      expect(dirsRes.status).toBe(200);
 
-      const launchRes = await request(app)
-        .post(`/api/launch?token=${testToken}`)
-        .send({ path: "/tmp/test.md" });
-      expect(launchRes.status).toBe(401);
+      const treeRes = await request(app).get(
+        `/api/file-tree?projectPath=${encodeURIComponent(projectDir)}`,
+      );
+      expect(treeRes.status).toBe(200);
     });
 
-    it("accepts ?token= query parameter on browser SSE routes (/events and /api/open-requests)", async () => {
+    it("allows anonymous launch, review-events, and markdown-file read/write paths", async () => {
       const { app } = createApp({
-        authToken: testToken,
+        homeDir,
+      });
+
+      const testDocPath = path.join(projectDir, "anon-test.md");
+      fs.writeFileSync(testDocPath, "# Anonymous Access\n\nContent here.\n");
+
+      const launchRes = await request(app)
+        .post("/api/launch")
+        .send({ path: testDocPath });
+      expect(launchRes.status).toBe(200);
+      expect(launchRes.body.ok).toBe(true);
+
+      const readRes = await request(app).get(
+        `/api/markdown-file?projectPath=${encodeURIComponent(projectDir)}&path=anon-test.md`,
+      );
+      expect(readRes.status).toBe(200);
+      expect(readRes.body.content).toContain("# Anonymous Access");
+
+      const writeRes = await request(app)
+        .put("/api/markdown-file")
+        .query({ projectPath: projectDir, path: "anon-test.md" })
+        .send({
+          content: "# Anonymous Access Updated\n",
+        });
+      expect(writeRes.status).toBe(200);
+
+      const reviewRes = await request(app).post("/api/review-events").send({
+        projectPath: projectDir,
+        path: "anon-test.md",
+        overallComment: "Verified anonymously",
+      });
+      expect(reviewRes.status).toBe(201);
+    });
+
+    it("allows anonymous connection to browser SSE routes without token", async () => {
+      const { app } = createApp({
         homeDir,
       });
 
@@ -1178,30 +1065,39 @@ describe("createApp", () => {
       try {
         const port = (server.address() as AddressInfo).port;
 
-        // open-requests without token fails with 401
-        const noTokenRes = await fetch(
+        const openReqRes = await fetch(
           `http://127.0.0.1:${port}/api/open-requests`,
         );
-        expect(noTokenRes.status).toBe(401);
-
-        // open-requests with invalid token fails with 401
-        const badTokenRes = await fetch(
-          `http://127.0.0.1:${port}/api/open-requests?token=wrong`,
-        );
-        expect(badTokenRes.status).toBe(401);
-
-        // open-requests with valid query token succeeds with 200 text/event-stream
-        const sseRes = await fetch(
-          `http://127.0.0.1:${port}/api/open-requests?token=${testToken}`,
-        );
-        expect(sseRes.status).toBe(200);
-        expect(sseRes.headers.get("content-type")).toContain(
+        expect(openReqRes.status).toBe(200);
+        expect(openReqRes.headers.get("content-type")).toContain(
           "text/event-stream",
         );
-        await sseRes.body?.cancel();
+        await openReqRes.body?.cancel();
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
+    });
+
+    it("preserves optional legacy Authorization header harmlessly without blocking anonymous access", async () => {
+      const { app } = createApp({
+        homeDir,
+      });
+
+      const res = await request(app)
+        .get("/api/status")
+        .set("Authorization", "Bearer legacy-token");
+      expect(res.status).toBe(200);
+    });
+
+    it("rejects filesystem listing outside permitted vault roots with 403", async () => {
+      const { app } = createApp({
+        homeDir,
+        permittedRoots: [projectDir],
+      });
+
+      const res = await request(app).get("/api/fs/list?path=/etc");
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("Access denied");
     });
   });
 
@@ -1441,31 +1337,37 @@ describe("createApp", () => {
       }
     });
 
-    it("refuses to bind non-loopback host without ROUGHDRAFT_TOKEN", async () => {
-      process.env[ROUGHDRAFT_BIND_HOST_ENV] = "192.168.1.100,127.0.0.1";
+    it("binds non-loopback host anonymously without requiring ROUGHDRAFT_TOKEN", async () => {
+      process.env[ROUGHDRAFT_BIND_HOST_ENV] = "127.0.0.1";
       delete process.env[ROUGHDRAFT_TOKEN_ENV];
 
-      await expect(createServer(18700, projectDir)).rejects.toThrow(
-        /Roughdraft refuses to bind.*without a token/,
-      );
+      const port = await findAvailablePort(18700);
+      const instance = await createServer(port, projectDir);
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/status`);
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.backend).toBe("local-files");
+        expect(data.capabilities.remoteDocumentTokenRequired).toBe(false);
+      } finally {
+        await instance.close();
+      }
     });
 
-    it("binds and enforces token authentication when non-loopback binding and token are configured", async () => {
+    it("serves anonymous requests even if ROUGHDRAFT_TOKEN is present in environment", async () => {
       const port = await findAvailablePort(18800);
-      const secret = "test-phase5-auth-token-12345";
-      // Use loopback in bind host so test runner can always bind without network errors
       process.env[ROUGHDRAFT_BIND_HOST_ENV] = "127.0.0.1";
-      process.env[ROUGHDRAFT_TOKEN_ENV] = secret;
+      process.env[ROUGHDRAFT_TOKEN_ENV] = "legacy-ignored-token";
 
       const instance = await createServer(port, projectDir);
       try {
-        // Without token: 401
+        // Without token header: 200 anonymous
         const unauthRes = await fetch(`http://127.0.0.1:${port}/api/status`);
-        expect(unauthRes.status).toBe(401);
+        expect(unauthRes.status).toBe(200);
 
-        // With Bearer token: 200
+        // With optional legacy token header: 200
         const authRes = await fetch(`http://127.0.0.1:${port}/api/status`, {
-          headers: { Authorization: `Bearer ${secret}` },
+          headers: { Authorization: "Bearer legacy-ignored-token" },
         });
         expect(authRes.status).toBe(200);
       } finally {

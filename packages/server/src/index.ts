@@ -409,15 +409,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   const serverRoot = path.resolve(options.serverRoot ?? defaultServerRoot);
   const staticDirPath = options.staticDirPath ?? staticDir;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const authToken =
-    typeof options.authToken === "string" && options.authToken.length > 0
-      ? options.authToken
-      : null;
-  const remoteDocumentToken =
-    typeof options.remoteDocumentToken === "string" &&
-    options.remoteDocumentToken.length > 0
-      ? options.remoteDocumentToken
-      : authToken;
 
   const rawVaultRoots = process.env[ROUGHDRAFT_VAULT_ROOT_ENV];
   const activePermittedRoots: readonly string[] | null = options.permittedRoots
@@ -434,37 +425,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   const openRequestClients = new Set<OpenRequestClient>();
   const reviewEvents = new ReviewEventQueue();
   const remoteSessions = new Map<string, RemoteSession>();
-
-  function allowsQueryTokenAuth(req: Request): boolean {
-    if (req.method !== "GET") return false;
-    const p = req.path || "";
-    return (
-      p === "/open-requests" ||
-      p.endsWith("/open-requests") ||
-      p.endsWith("/events")
-    );
-  }
-
-  function isAuthorized(req: Request): boolean {
-    if (!authToken) return true;
-
-    const header =
-      typeof req.headers.authorization === "string"
-        ? req.headers.authorization
-        : "";
-    if (header.startsWith("Bearer ")) {
-      const supplied = header.slice("Bearer ".length).trim();
-      if (supplied === authToken) return true;
-    }
-
-    if (allowsQueryTokenAuth(req)) {
-      const queryToken =
-        typeof req.query.token === "string" ? req.query.token.trim() : "";
-      return queryToken === authToken;
-    }
-
-    return false;
-  }
 
   function isPathInsideRoot(
     canonicalTarget: string,
@@ -517,36 +477,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     return isAllowed ? canonical : null;
   }
 
-  function isAuthorizedRemoteDocumentRequest(req: Request): boolean {
-    if (!remoteDocumentToken) return true;
-
-    const header =
-      typeof req.headers.authorization === "string"
-        ? req.headers.authorization
-        : "";
-    if (header.startsWith("Bearer ")) {
-      const supplied = header.slice("Bearer ".length).trim();
-      if (supplied === remoteDocumentToken) return true;
-    }
-
-    const acceptsQueryToken =
-      req.method === "GET" &&
-      req.path.startsWith("/api/remote-document/") &&
-      req.path.endsWith("/events");
-    const queryToken =
-      acceptsQueryToken && typeof req.query.token === "string"
-        ? req.query.token
-        : "";
-    return queryToken === remoteDocumentToken;
-  }
-
-  function rejectUnauthorizedRemoteDocumentRequest(res: Response): void {
-    res.status(401).json({
-      error:
-        "Remote document endpoints require a valid token. Set ROUGHDRAFT_TOKEN on the client; browser event streams may include ?token=... in the URL.",
-    });
-  }
-
   const remoteSessionSweeper = setInterval(() => {
     const now = Date.now();
     for (const [id, session] of remoteSessions) {
@@ -561,18 +491,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   remoteSessionSweeper.unref?.();
 
   app.use(express.json({ limit: "50mb" }));
-
-  app.use("/api", (req, res, next) => {
-    if (!authToken) return next();
-
-    if (isAuthorized(req)) {
-      return next();
-    }
-
-    res.status(401).json({
-      error: "Unauthorized: valid token required",
-    });
-  });
 
   function requestedProjectPath(req: Request): string | null {
     const queryPath =
@@ -955,8 +873,7 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
         projectPathRequired: true,
         fileSystemBrowsing: true,
         remoteDocuments: true,
-        remoteDocumentTokenRequired: remoteDocumentToken !== null,
-        ...(authToken !== null ? { authTokenRequired: true } : {}),
+        remoteDocumentTokenRequired: false,
       },
     });
   });
@@ -1099,10 +1016,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.post("/api/remote-document", (req, res) => {
-    if (!isAuthorizedRemoteDocumentRequest(req)) {
-      rejectUnauthorizedRemoteDocumentRequest(res);
-      return;
-    }
     const payload = req.body as RemoteDocumentRegisterPayload;
     const sessionId =
       typeof payload.sessionId === "string" &&
@@ -1154,10 +1067,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.get("/api/remote-document/:id", (req, res) => {
-    if (!isAuthorizedRemoteDocumentRequest(req)) {
-      rejectUnauthorizedRemoteDocumentRequest(res);
-      return;
-    }
     const session = remoteSessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ error: "Remote document session not found" });
@@ -1167,10 +1076,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.put("/api/remote-document/:id", (req, res) => {
-    if (!isAuthorizedRemoteDocumentRequest(req)) {
-      rejectUnauthorizedRemoteDocumentRequest(res);
-      return;
-    }
     const session = remoteSessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ error: "Remote document session not found" });
@@ -1228,10 +1133,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   });
 
   app.get("/api/remote-document/:id/events", (req, res) => {
-    if (!isAuthorizedRemoteDocumentRequest(req)) {
-      rejectUnauthorizedRemoteDocumentRequest(res);
-      return;
-    }
     const session = remoteSessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ error: "Remote document session not found" });
@@ -1593,19 +1494,7 @@ export async function createServer(
   const bindHosts = resolveBindHosts();
   const effectivePort =
     port ?? resolvePort(process.env, ROUGHDRAFT_DEFAULT_PORT);
-  const token = process.env[ROUGHDRAFT_TOKEN_ENV] ?? "";
   const isNonLoopback = hasNonLoopbackHost(bindHosts);
-
-  if (isNonLoopback && token.length === 0) {
-    throw new Error(
-      [
-        `Roughdraft refuses to bind ${bindHosts.join(", ")} without a token.`,
-        "Non-loopback bindings expose the API and filesystem endpoints.",
-        "Set ROUGHDRAFT_TOKEN to a strong secret before retrying,",
-        "or remove ROUGHDRAFT_BIND_HOST to keep loopback-only.",
-      ].join(" "),
-    );
-  }
 
   const rawVaultRoots = process.env[ROUGHDRAFT_VAULT_ROOT_ENV];
   const permittedRoots = rawVaultRoots
@@ -1620,8 +1509,6 @@ export async function createServer(
   const { app } = createApp({
     port: effectivePort,
     projectDir,
-    authToken: token.length > 0 ? token : undefined,
-    remoteDocumentToken: token.length > 0 ? token : undefined,
     permittedRoots,
     enforcePermittedRoots: isNonLoopback,
   });

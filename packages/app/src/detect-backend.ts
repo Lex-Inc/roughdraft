@@ -84,15 +84,8 @@ export async function detectBackend(): Promise<StorageBackend> {
     const res = await fetch("/api/status", { headers });
     if (res.ok) {
       statusPayload = (await res.json()) as StatusPayload;
-    } else if (res.status === 401) {
-      const error = new Error("Unauthorized: valid token required");
-      (error as { status?: number }).status = 401;
-      throw error;
     }
-  } catch (error) {
-    if ((error as { status?: number })?.status === 401) {
-      throw error;
-    }
+  } catch {
     // network error — no server available
   }
 

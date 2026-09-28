@@ -1604,10 +1604,6 @@ export function App() {
         const detectedBackend = await detectBackend();
         if (cancelled) return;
 
-        detectedBackend.onUnauthorized?.(() => {
-          setIsReAuthModalOpen(true);
-        });
-
         setBackend(detectedBackend);
 
         if (detectedBackend.info.kind === "remote") {
@@ -1650,13 +1646,6 @@ export function App() {
         if (cancelled) return;
 
         console.error("Failed to open markdown file:", error);
-        if (
-          (error as { status?: number })?.status === 401 ||
-          (error as Error)?.message?.includes("401") ||
-          (error as Error)?.message?.toLowerCase().includes("unauthorized")
-        ) {
-          setIsReAuthModalOpen(true);
-        }
         setActiveDocumentPath(null);
         setLoadError("Could not open that markdown file.");
         setLoading(false);

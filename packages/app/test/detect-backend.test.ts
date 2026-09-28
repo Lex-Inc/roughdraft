@@ -8,6 +8,7 @@ import {
   setStoredToken,
 } from "../src/detect-backend";
 import { ApiBackend } from "../src/api-backend";
+import { LocalStorageBackend } from "../src/local-storage-backend";
 
 describe("detect-backend token handling", () => {
   let mockStore: Map<string, string>;
@@ -133,7 +134,7 @@ describe("detect-backend token handling", () => {
     );
   });
 
-  it("detectBackend throws 401 error when /api/status returns 401", async () => {
+  it("falls back to local storage without throwing when /api/status returns 401", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       return new Response(
         JSON.stringify({ error: "Unauthorized: valid token required" }),
@@ -141,8 +142,7 @@ describe("detect-backend token handling", () => {
       );
     });
 
-    await expect(detectBackend()).rejects.toThrow(
-      "Unauthorized: valid token required",
-    );
+    const backend = await detectBackend();
+    expect(backend).toBeInstanceOf(LocalStorageBackend);
   });
 });
