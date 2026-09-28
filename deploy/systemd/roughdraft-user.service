@@ -1,0 +1,16 @@
+[Unit]
+Description=Roughdraft Markdown Review Server (User Service)
+Documentation=https://github.com/common-guid/roughdraft
+After=network.target
+
+[Service]
+Type=exec
+WorkingDirectory=/home/guid/projects/roughdraft
+EnvironmentFile=%h/.config/roughdraft/roughdraft.env
+ExecStart=/home/guid/.local/bin/node packages/server/dist/child.js --port 4317
+Restart=always
+RestartSec=5s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=default.target
