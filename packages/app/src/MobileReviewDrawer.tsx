@@ -19,6 +19,7 @@ import {
   SuggestionCommentContent,
 } from "./DocumentReviewRail";
 import { cn } from "./lib/utils";
+import { useBackOverlay } from "./overlay-history";
 import type { DraftSuggestionState } from "./PageCard";
 
 export interface MobileReviewBadgeProps {
@@ -141,6 +142,13 @@ export function MobileReviewDrawer({
     [isClosing, onClose],
   );
 
+  useBackOverlay({
+    id: "mobile-review-drawer",
+    type: "review-drawer",
+    isOpen,
+    onClose: () => handleDismiss(),
+  });
+
   const handleItemNavigation = useCallback(
     (navigate: () => void) => {
       navigate();
@@ -225,6 +233,10 @@ export function MobileReviewDrawer({
           "fixed inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl border-t border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-900 shadow-2xl transition-transform duration-200 ease-out will-change-transform pb-[calc(1rem+env(safe-area-inset-bottom,0px))]",
           isClosing ? "translate-y-full" : "translate-y-0",
         )}
+        style={{
+          bottom: "var(--keyboard-inset-bottom, 0px)",
+          maxHeight: "calc(var(--visual-viewport-height, 100dvh) - 1.5rem)",
+        }}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-200 dark:border-slate-800 px-4 py-3">

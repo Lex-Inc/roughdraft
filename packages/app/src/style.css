@@ -37,6 +37,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
+:root {
+  --keyboard-inset-bottom: 0px;
+  --visual-viewport-height: 100dvh;
+}
+
 @layer base {
   *,
   *::before,
@@ -47,10 +52,11 @@
   html,
   body {
     height: 100%;
+    min-height: 100dvh;
   }
 
   #root {
-    min-height: 100%;
+    min-height: 100dvh;
   }
 
   body {

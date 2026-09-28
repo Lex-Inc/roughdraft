@@ -69,6 +69,10 @@ interface PageCardProps {
   onSaveControllerChange?: (controller: DocumentSaveController | null) => void;
   saveBlocked?: boolean;
   forceResetKey?: string | null;
+  onReviewSummaryChange?: (summary: {
+    comments: number;
+    suggestions: number;
+  }) => void;
 }
 
 interface PageCardEditorSurfaceProps {
@@ -89,6 +93,10 @@ interface PageCardEditorSurfaceProps {
   onSaveControllerChange?: (controller: DocumentSaveController | null) => void;
   saveBlocked?: boolean;
   forceResetKey?: string | null;
+  onReviewSummaryChange?: (summary: {
+    comments: number;
+    suggestions: number;
+  }) => void;
 }
 
 interface RichTextEditorSurfaceProps {
@@ -103,6 +111,10 @@ interface RichTextEditorSurfaceProps {
   backend: StorageBackend;
   onEditorReady?: (editor: Editor | null) => void;
   onCommentRailPresenceChange?: (hasCommentRailSpace: boolean) => void;
+  onReviewSummaryChange?: (summary: {
+    comments: number;
+    suggestions: number;
+  }) => void;
 }
 
 interface CodeEditorSurfaceProps {
@@ -602,6 +614,7 @@ const RichTextEditorSurface = memo(function RichTextEditorSurface({
   backend,
   onEditorReady,
   onCommentRailPresenceChange,
+  onReviewSummaryChange,
 }: RichTextEditorSurfaceProps) {
   const editorRef = useRef<Editor | null>(null);
   const criticChangeFrameRef = useRef<number | null>(null);
@@ -1911,6 +1924,13 @@ const RichTextEditorSurface = memo(function RichTextEditorSurface({
     }
     return count;
   }, [comments, suggestionCommentIds]);
+
+  useEffect(() => {
+    onReviewSummaryChange?.({
+      comments: standaloneCommentCount,
+      suggestions: criticChanges.length,
+    });
+  }, [criticChanges.length, onReviewSummaryChange, standaloneCommentCount]);
   const contentCardClass =
     "rounded-[0.75rem] border border-[#E9E9E8] dark:border-slate-800 bg-white dark:bg-card shadow-[0_18px_44px_rgba(57,47,38,0.08)] dark:shadow-[0_18px_44px_rgba(0,0,0,0.35)]";
   const documentShellClass = cn(
@@ -2196,6 +2216,7 @@ const PageCardEditorSurface = memo(function PageCardEditorSurface({
   onSaveControllerChange,
   saveBlocked = false,
   forceResetKey = null,
+  onReviewSummaryChange,
 }: PageCardEditorSurfaceProps) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightSaveRef = useRef<Promise<ManualSaveResult> | null>(null);
@@ -2457,6 +2478,7 @@ const PageCardEditorSurface = memo(function PageCardEditorSurface({
       onCommentRailPresenceChange={onCommentRailPresenceChange}
       backend={backend}
       onEditorReady={onEditorReady}
+      onReviewSummaryChange={onReviewSummaryChange}
     />
   );
 });
@@ -2479,6 +2501,7 @@ export function PageCard({
   onSaveControllerChange,
   saveBlocked,
   forceResetKey,
+  onReviewSummaryChange,
 }: PageCardProps) {
   const [saveState, setSaveState] = useState<DocumentSaveState>("saved");
 
@@ -2506,6 +2529,7 @@ export function PageCard({
         onSaveControllerChange={onSaveControllerChange}
         saveBlocked={saveBlocked}
         forceResetKey={forceResetKey}
+        onReviewSummaryChange={onReviewSummaryChange}
       />
     </div>
   );

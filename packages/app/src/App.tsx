@@ -58,6 +58,8 @@ import {
   resolveAnchoredRailLayouts,
 } from "./document-comments";
 import { cn } from "./lib/utils";
+import { useMobileViewport } from "./mobile-viewport";
+import { useBackOverlay } from "./overlay-history";
 import type { DocumentSaveState } from "./PageCard";
 import { PreviewBackend } from "./preview-backend";
 import { RoughdraftFormatDemo } from "./RoughdraftFormatDemo";
@@ -1941,6 +1943,15 @@ export function App() {
     [backend, enteredToken],
   );
 
+  useMobileViewport();
+
+  useBackOverlay({
+    id: "reauth-modal",
+    type: "modal-popover",
+    isOpen: isReAuthModalOpen,
+    onClose: () => setIsReAuthModalOpen(false),
+  });
+
   const reAuthModal = (
     <Dialog open={isReAuthModalOpen} onOpenChange={setIsReAuthModalOpen}>
       <DialogContent className="sm:max-w-md">
@@ -2027,7 +2038,7 @@ export function App() {
     getPathLeaf(documentAbsolutePath ?? activeDocumentPath) ?? "Untitled.md";
 
   return (
-    <main className="relative flex h-screen min-w-0 flex-col overflow-hidden bg-[#FCFCFC] dark:bg-background text-slate-950 dark:text-slate-50">
+    <main className="relative flex h-screen h-[100dvh] max-h-[100dvh] min-w-0 flex-col overflow-hidden bg-[#FCFCFC] dark:bg-background text-slate-950 dark:text-slate-50">
       {updateStatus ? (
         <div className="pointer-events-none absolute top-4 right-4 z-40 max-w-sm">
           <div className="pointer-events-auto">

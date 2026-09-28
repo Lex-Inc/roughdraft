@@ -45,11 +45,14 @@ import {
   type DocumentSaveState,
   PageCard,
 } from "./PageCard";
+import { MobileReviewCompletionSheet } from "./MobileReviewCompletionSheet";
+import { useBackOverlay } from "./overlay-history";
 import { RobotsHighFiveToy } from "./RobotsHighFiveToy";
 import type { CompleteReviewOptions, Page, StorageBackend } from "./storage";
 import { useReviewLayoutShiftAnimation } from "./useReviewLayoutShiftAnimation";
 
-type DiskChangeState = "clean" | "changed" | "conflict" | "paused";
+export type { DocumentSaveState };
+export type DiskChangeState = "clean" | "changed" | "conflict" | "paused";
 type ReviewHandoffState =
   | "idle"
   | "notifying"
@@ -435,6 +438,51 @@ export function DocumentWorkspace({
   const [overallComment, setOverallComment] = useState("");
   const [documentChangedSinceOpen, setDocumentChangedSinceOpen] =
     useState(false);
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === "undefined") return false;
+    if (typeof window.matchMedia === "function") {
+      return (
+        window.matchMedia("(pointer: coarse)").matches ||
+        window.matchMedia("(max-width: 1099px)").matches
+      );
+    }
+    return false;
+  });
+  const [isMobileCompletionSheetOpen, setIsMobileCompletionSheetOpen] =
+    useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [reviewSummary, setReviewSummary] = useState({
+    comments: 0,
+    suggestions: 0,
+  });
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (typeof window.matchMedia === "function") {
+        setIsMobile(
+          window.matchMedia("(pointer: coarse)").matches ||
+            window.matchMedia("(max-width: 1099px)").matches,
+        );
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useBackOverlay({
+    id: "desktop-review-handoff-popover",
+    type: "modal-popover",
+    isOpen: reviewHandoffPopoverOpen,
+    onClose: () => setReviewHandoffPopoverOpen(false),
+  });
+
+  useBackOverlay({
+    id: "document-file-menu",
+    type: "modal-popover",
+    isOpen: fileCopyMenuOpen,
+    onClose: () => setFileCopyMenuOpen(false),
+  });
+
   const sawNoWatcherAfterNotifiedRef = useRef(false);
   const copiedFileActionTimeoutRef = useRef<number | null>(null);
   const saveControllerRef = useRef<DocumentSaveController | null>(null);
@@ -571,12 +619,18 @@ export function DocumentWorkspace({
     async (options?: CompleteReviewOptions) => {
       if (!activeDocumentPath || reviewHandoffState === "notifying") return;
 
+      setSaveError(null);
       setReviewHandoffState("notifying");
       try {
         // The button stays enabled while autosave is still pending, so make
         // sure any debounced edits are persisted before handing off.
         const flushResult = await saveControllerRef.current?.flushSave();
         if (flushResult && flushResult.status === "error") {
+          const errorMsg =
+            flushResult.error instanceof Error
+              ? flushResult.error.message
+              : String(flushResult.error || "Failed to save document");
+          setSaveError(errorMsg);
           throw flushResult.error;
         }
 
@@ -585,19 +639,31 @@ export function DocumentWorkspace({
           setReviewWatcherCount(0);
           setReviewHandoffState("notified");
           setOverallComment("");
-          setReviewHandoffPopoverOpen(true);
+          if (isMobile) {
+            setIsMobileCompletionSheetOpen(true);
+          } else {
+            setReviewHandoffPopoverOpen(true);
+          }
         } else {
           setReviewWatcherCount(0);
           setReviewHandoffState("undelivered");
-          setReviewHandoffPopoverOpen(true);
+          if (isMobile) {
+            setIsMobileCompletionSheetOpen(true);
+          } else {
+            setReviewHandoffPopoverOpen(true);
+          }
         }
       } catch (error) {
         console.error("Failed to complete review:", error);
         setReviewHandoffState("error");
-        setReviewHandoffPopoverOpen(true);
+        if (isMobile) {
+          setIsMobileCompletionSheetOpen(true);
+        } else {
+          setReviewHandoffPopoverOpen(true);
+        }
       }
     },
-    [activeDocumentPath, onCompleteReview, reviewHandoffState],
+    [activeDocumentPath, isMobile, onCompleteReview, reviewHandoffState],
   );
 
   const handleDocumentDirtyStateChange = useCallback(
@@ -758,6 +824,11 @@ export function DocumentWorkspace({
                   disabled={reviewHandoffButtonDisabled}
                   aria-disabled={reviewHandoffButtonDisabled || undefined}
                   onClick={() => {
+                    if (isMobile) {
+                      setIsMobileCompletionSheetOpen(true);
+                      return;
+                    }
+
                     if (reviewHandoffState === "notified") {
                       setReviewHandoffPopoverOpen(true);
                       return;
@@ -789,6 +860,13 @@ export function DocumentWorkspace({
                       className="h-9 w-8 rounded-l-none rounded-r-[7px] border-0 bg-[#2B2420] text-white hover:bg-[#3a322b] focus-visible:ring-slate-300 disabled:opacity-100 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600 dark:focus-visible:ring-slate-600"
                       disabled={reviewHandoffDisabled}
                       aria-label="Add overall handoff comment"
+                      onClick={(event) => {
+                        if (isMobile) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setIsMobileCompletionSheetOpen(true);
+                        }
+                      }}
                     >
                       <ChevronDown className="size-4" />
                     </Button>
@@ -1147,6 +1225,7 @@ export function DocumentWorkspace({
               }}
               saveBlocked={documentDiskChangeState !== "clean"}
               forceResetKey={documentForceResetKey}
+              onReviewSummaryChange={setReviewSummary}
             />
           ) : null
         ) : (
@@ -1155,6 +1234,21 @@ export function DocumentWorkspace({
           </div>
         )}
       </div>
+      <MobileReviewCompletionSheet
+        isOpen={isMobileCompletionSheetOpen}
+        onClose={() => setIsMobileCompletionSheetOpen(false)}
+        reviewHandoffState={reviewHandoffState}
+        reviewCompleteTitle={reviewCompleteTitle}
+        onCompleteReview={handleCompleteReview}
+        commentCount={reviewSummary.comments}
+        suggestionCount={reviewSummary.suggestions}
+        saveState={saveState}
+        diskChangeState={documentDiskChangeState}
+        activeDocumentPath={activeDocumentPath}
+        documentFilenameLabel={documentFilenameLabel}
+        saveError={saveError}
+        onCopyMessage={(msg) => void writePlainTextToClipboard(msg)}
+      />
     </div>
   );
 }

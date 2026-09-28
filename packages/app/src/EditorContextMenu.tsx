@@ -29,6 +29,7 @@ import {
   TooltipTrigger,
 } from "./components/ui/tooltip";
 import { toHtml } from "./markdown";
+import { useBackOverlay } from "./overlay-history";
 import type { StorageBackend } from "./storage";
 
 interface EditorContextMenuProps {
@@ -325,6 +326,13 @@ export function EditorContextMenu({
   const closeLinkPopover = useCallback(() => {
     setLinkPopoverState(null);
   }, []);
+
+  useBackOverlay({
+    id: "editor-link-popover",
+    type: "modal-popover",
+    isOpen: Boolean(linkPopoverState),
+    onClose: closeLinkPopover,
+  });
 
   const updateSelectionActionPosition = useCallback(() => {
     if (
@@ -852,6 +860,10 @@ export function EditorContextMenu({
         <div
           data-testid="mobile-selection-toolbar"
           className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around gap-1 border-t border-stone-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-lg backdrop-blur-xl animate-in slide-in-from-bottom duration-150 ease-out"
+          style={{
+            bottom:
+              "calc(var(--keyboard-inset-bottom, 0px) + env(safe-area-inset-bottom, 0px))",
+          }}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
