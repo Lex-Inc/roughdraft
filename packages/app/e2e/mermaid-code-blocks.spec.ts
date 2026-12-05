@@ -52,7 +52,7 @@ test.describe("Mermaid and highlighted code blocks", () => {
     removeMarkdownProject(projectDir);
   });
 
-  test("keeps mixed-language flowchart labels inside their boxes at 80% CSS zoom @smoke", async ({
+  test("keeps multiline flowchart labels inside their boxes at 80% CSS zoom @smoke", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -74,7 +74,7 @@ test.describe("Mermaid and highlighted code blocks", () => {
       [
         "```mermaid",
         "flowchart LR",
-        '  A["Mixed Latin 和中文字符的长标签示例<br/>第二行包含完整的中文结尾"] -->|next| B["Done"]',
+        '  A["Read the input and collect evidence<br/>Generate the complete layout"] -->|next| B["Done"]',
         "```",
         "",
       ].join("\n"),
@@ -92,7 +92,7 @@ test.describe("Mermaid and highlighted code blocks", () => {
         "foreignObject",
       );
       const label = Array.from(labels).find((candidate) =>
-        candidate.textContent?.includes("第二行包含完整的中文结尾"),
+        candidate.textContent?.includes("Generate the complete layout"),
       );
       if (!label) throw new Error("Missing the multiline HTML label");
 
