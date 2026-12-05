@@ -23,8 +23,30 @@ export function renderMermaidDiagram(
       suppressErrorRendering: true,
       theme: colorScheme === "dark" ? "dark" : "default",
     });
-    const { svg } = await mermaid.render(renderId, source);
-    return svg;
+    const zoom = document.body.currentCSSZoom;
+    if (!Number.isFinite(zoom) || zoom <= 0 || zoom === 1) {
+      const { svg } = await mermaid.render(renderId, source);
+      return svg;
+    }
+
+    // Mermaid uses viewport measurements as local SVG dimensions. Measure at
+    // unit CSS zoom and let the inserted preview inherit the page's zoom.
+    const host = document.createElement("div");
+    Object.assign(host.style, {
+      zoom: String(1 / zoom),
+      position: "fixed",
+      inset: "0",
+      opacity: "0",
+      overflow: "hidden",
+    });
+    host.inert = true;
+    document.body.appendChild(host);
+    try {
+      const { svg } = await mermaid.render(renderId, source, host);
+      return svg;
+    } finally {
+      host.remove();
+    }
   });
 
   renderQueue = renderTask.then(

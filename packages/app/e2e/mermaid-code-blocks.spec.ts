@@ -52,6 +52,68 @@ test.describe("Mermaid and highlighted code blocks", () => {
     removeMarkdownProject(projectDir);
   });
 
+  test("keeps mixed-language flowchart labels inside their boxes at 80% CSS zoom @smoke", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const applyZoom = () => {
+        if (!document.documentElement) return false;
+        document.documentElement.style.zoom = "0.8";
+        return true;
+      };
+      if (!applyZoom()) {
+        const observer = new MutationObserver(() => {
+          if (applyZoom()) observer.disconnect();
+        });
+        observer.observe(document, { childList: true });
+      }
+    });
+    const filePath = writeProjectFile(
+      projectDir,
+      "zoomed-flowchart.md",
+      [
+        "```mermaid",
+        "flowchart LR",
+        '  A["Mixed Latin 和中文字符的长标签示例<br/>第二行包含完整的中文结尾"] -->|next| B["Done"]',
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    await openMarkdownFile(page, filePath);
+    expect(await page.evaluate(() => document.body.currentCSSZoom)).toBeCloseTo(
+      0.8,
+    );
+    const diagram = page.getByTestId("mermaid-rendered-svg");
+    await expect(diagram).toBeVisible();
+    const overflow = await diagram.evaluate((element) => {
+      const labels = element.getElementsByTagNameNS(
+        "http://www.w3.org/2000/svg",
+        "foreignObject",
+      );
+      const label = Array.from(labels).find((candidate) =>
+        candidate.textContent?.includes("第二行包含完整的中文结尾"),
+      );
+      if (!label) throw new Error("Missing the multiline HTML label");
+
+      const box = label.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return Array.from(range.getClientRects(), (rect) => ({
+        left: box.left - rect.left,
+        right: rect.right - box.right,
+        top: box.top - rect.top,
+        bottom: rect.bottom - box.bottom,
+      }));
+    });
+    expect(overflow.length).toBeGreaterThan(0);
+    for (const rect of overflow) {
+      expect(
+        Math.max(rect.left, rect.right, rect.top, rect.bottom),
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
   test("highlights TypeScript and TSX, renders Mermaid, and preserves no-op views", async ({
     page,
   }) => {
