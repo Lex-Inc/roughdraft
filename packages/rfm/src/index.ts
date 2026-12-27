@@ -297,17 +297,29 @@ export function validateRoughdraftMarkdown(
   let offset = findYamlFrontmatterBodyStart(markdown);
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
+  const listIndents: number[] = [];
 
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
-      const fenceMatch = matchFence(markdown, offset, fence);
-      if (fenceMatch) {
-        fence = fence ? null : fenceMatch.fence;
+      const line = lineAt(markdown, offset);
+      if (fence) {
+        if (fenceContainerEnded(line, fence)) {
+          fence = null;
+        } else if (matchFenceClosing(line, fence)) {
+          fence = null;
+          offset = nextLineOffset(markdown, offset);
+          continue;
+        } else {
+          offset = nextLineOffset(markdown, offset);
+          continue;
+        }
+      }
+      updateListContext(listIndents, line);
+      const opening = matchFenceOpening(line, listIndents);
+      if (opening) {
+        fence = opening;
         offset = nextLineOffset(markdown, offset);
         continue;
-      }
-      if (fence && fenceContainerEnded(lineAt(markdown, offset), fence)) {
-        fence = null;
       }
     }
 
@@ -509,17 +521,29 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
   let offset = findYamlFrontmatterBodyStart(markdown);
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
+  const listIndents: number[] = [];
 
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
-      const fenceMatch = matchFence(markdown, offset, fence);
-      if (fenceMatch) {
-        fence = fence ? null : fenceMatch.fence;
+      const line = lineAt(markdown, offset);
+      if (fence) {
+        if (fenceContainerEnded(line, fence)) {
+          fence = null;
+        } else if (matchFenceClosing(line, fence)) {
+          fence = null;
+          offset = nextLineOffset(markdown, offset);
+          continue;
+        } else {
+          offset = nextLineOffset(markdown, offset);
+          continue;
+        }
+      }
+      updateListContext(listIndents, line);
+      const opening = matchFenceOpening(line, listIndents);
+      if (opening) {
+        fence = opening;
         offset = nextLineOffset(markdown, offset);
         continue;
-      }
-      if (fence && fenceContainerEnded(lineAt(markdown, offset), fence)) {
-        fence = null;
       }
     }
 
@@ -782,19 +806,6 @@ function nextLineOffset(markdown: string, offset: number): number {
 function lineAt(markdown: string, offset: number): string {
   const lineEnd = nextLineOffset(markdown, offset);
   return markdown.slice(offset, lineEnd).replace(/\r?\n$/, "");
-}
-
-function matchFence(
-  markdown: string,
-  offset: number,
-  fence: FenceState | null,
-): { fence: FenceState } | null {
-  const line = lineAt(markdown, offset);
-  if (fence) {
-    return matchFenceClosing(line, fence) ? { fence } : null;
-  }
-  const opening = matchFenceOpening(line);
-  return opening ? { fence: opening } : null;
 }
 
 function matchInlineCodeSpan(markdown: string, offset: number): number | null {
@@ -1186,25 +1197,94 @@ function leadingIndentColumns(line: string): number {
   return indentationColumns(/^[ \t]*/.exec(line)?.[0] ?? "");
 }
 
+const HTML_BLOCK_TAGS =
+  "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+
+type HtmlBlockState = { kind: "blank" } | { kind: "until"; end: RegExp };
+
+function updateListContext(listIndents: number[], line: string): void {
+  if (line.trim() === "") return;
+  const indent = leadingIndentColumns(line);
+  while (
+    listIndents.length > 0 &&
+    indent < listIndents[listIndents.length - 1]!
+  ) {
+    listIndents.pop();
+  }
+  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)/);
+  if (!marker) return;
+  const leadIndent = indentationColumns(marker[1] ?? "");
+  const base =
+    listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+  if (leadIndent - base > 3) return;
+  const containerIndent = indentationColumns(
+    (marker[1] ?? "") + (marker[2] ?? ""),
+  );
+  if (base !== containerIndent) listIndents.push(containerIndent);
+}
+
+function htmlBlockStart(line: string): HtmlBlockState | "done" | null {
+  if (leadingIndentColumns(line) > 3) return null;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  const raw = trimmed.match(/^<(pre|script|style|textarea)(?=[\s>/]|$)/i);
+  if (raw?.[1]) {
+    const end = new RegExp(`</${raw[1]}>`, "i");
+    return end.test(trimmed.slice(raw[0].length))
+      ? "done"
+      : { kind: "until", end };
+  }
+  if (/^<details(?=[\s>/]|$)/i.test(trimmed)) {
+    return /<\/details>/i.test(trimmed.slice(8))
+      ? "done"
+      : { kind: "until", end: /<\/details>/i };
+  }
+  if (new RegExp(`^<(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)) {
+    return { kind: "blank" };
+  }
+  return null;
+}
+
 function fencePrefixInfo(
   line: string,
-): { content: string; containerIndent: number; hasList: boolean } | null {
+  listIndents: number[],
+): { content: string; containerIndent: number; inContainer: boolean } | null {
   const match = line.match(/^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/);
   if (!match) return null;
   const lead = match[1] ?? "";
   const markers = match[2] ?? "";
+  const leadIndent = indentationColumns(lead);
+  const activeList =
+    listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+  const base = activeList > 0 && leadIndent >= activeList ? activeList : 0;
   // A tab expands to the next four-column stop; a tab-indented line is an
   // indented code block, not a fence opener.
-  if (indentationColumns(lead) > 3) return null;
+  if (leadIndent - base > 3) return null;
+  if (markers.length > 0) {
+    return {
+      content: match[3] ?? "",
+      containerIndent: indentationColumns(lead + markers),
+      inContainer: true,
+    };
+  }
+  if (base > 0) {
+    return {
+      content: match[3] ?? "",
+      containerIndent: base,
+      inContainer: true,
+    };
+  }
   return {
     content: match[3] ?? "",
-    containerIndent: indentationColumns(lead + markers),
-    hasList: markers.length > 0,
+    containerIndent: leadIndent,
+    inContainer: false,
   };
 }
 
-function matchFenceOpening(line: string): FenceState | null {
-  const info = fencePrefixInfo(line);
+function matchFenceOpening(
+  line: string,
+  listIndents: number[] = [],
+): FenceState | null {
+  const info = fencePrefixInfo(line, listIndents);
   if (!info) return null;
   const opening = info.content.match(/^(`{3,}|~{3,})(.*)$/);
   if (!opening?.[1]) return null;
@@ -1213,8 +1293,8 @@ function matchFenceOpening(line: string): FenceState | null {
   return {
     marker,
     length: opening[1].length,
-    maxIndent: info.hasList ? info.containerIndent + 3 : 3,
-    ...(info.hasList ? { containerIndent: info.containerIndent } : {}),
+    maxIndent: info.inContainer ? info.containerIndent + 3 : 3,
+    ...(info.inContainer ? { containerIndent: info.containerIndent } : {}),
   };
 }
 
@@ -1241,6 +1321,8 @@ function findYamlEndmatterDelimiterMatches(
   const matches: Array<{ index: number; length: number }> = [];
   let fence: FenceState | null = null;
   let inHtmlComment = false;
+  let htmlBlock: HtmlBlockState | null = null;
+  const listIndents: number[] = [];
   let lineStart = start;
 
   while (lineStart <= text.length) {
@@ -1251,11 +1333,13 @@ function findYamlEndmatterDelimiterMatches(
 
     let closedFenceLine = false;
     if (fence) {
-      if (matchFenceClosing(line, fence)) {
+      if (fenceContainerEnded(line, fence)) {
+        // The list container ends before the fence can close: the dedented line
+        // is outside the list and may open a new fence of its own.
+        fence = null;
+      } else if (matchFenceClosing(line, fence)) {
         fence = null;
         closedFenceLine = true;
-      } else if (fenceContainerEnded(line, fence)) {
-        fence = null;
       } else {
         if (newline === -1) break;
         lineStart = newline + 1;
@@ -1266,20 +1350,34 @@ function findYamlEndmatterDelimiterMatches(
     if (!fence && !closedFenceLine) {
       if (inHtmlComment) {
         if (line.includes("-->")) inHtmlComment = false;
-      } else if (/^[ \t]*<!--/.test(line)) {
+      } else if (htmlBlock) {
+        if (htmlBlock.kind === "blank") {
+          if (line.trim() === "") htmlBlock = null;
+        } else if (htmlBlock.end.test(line)) {
+          htmlBlock = null;
+        }
+      } else if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
         if (!line.includes("-->")) inHtmlComment = true;
       } else {
-        const opening = matchFenceOpening(line);
-        if (opening) {
-          fence = opening;
-        } else if (
-          (lineStart > start || start > 0) &&
-          /^---[ \t]*$/.test(line)
-        ) {
-          const contentLength = rawLine.endsWith("\r")
-            ? rawLine.length - 1
-            : rawLine.length;
-          matches.push({ index: lineStart - 1, length: contentLength + 1 });
+        updateListContext(listIndents, line);
+        const started = htmlBlockStart(line);
+        if (started !== "done") {
+          if (started) {
+            htmlBlock = started;
+          } else {
+            const opening = matchFenceOpening(line, listIndents);
+            if (opening) {
+              fence = opening;
+            } else if (
+              (lineStart > start || start > 0) &&
+              /^---[ \t]*$/.test(line)
+            ) {
+              const contentLength = rawLine.endsWith("\r")
+                ? rawLine.length - 1
+                : rawLine.length;
+              matches.push({ index: lineStart - 1, length: contentLength + 1 });
+            }
+          }
         }
       }
     }
@@ -1290,6 +1388,7 @@ function findYamlEndmatterDelimiterMatches(
 
   return matches;
 }
+
 function isYamlFrontmatterDelimiter(line: string): boolean {
   return /^(?:---|\.\.\.)[ \t]*$/.test(line.replace(/\r$/, ""));
 }

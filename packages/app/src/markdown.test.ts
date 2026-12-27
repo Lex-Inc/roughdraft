@@ -387,3 +387,133 @@ describe("splitYamlDocumentMetadata column-zero closing fences", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata list-container fences and column-zero openers", () => {
+  it("keeps a YAML example in the body after a column-zero fence inside a list", () => {
+    const input = [
+      "Intro paragraph.",
+      "",
+      "- ~~~text",
+      "  example line",
+      "~~~",
+      "---",
+      "comments:",
+      "  c9:",
+      "    body: Example only.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toBeNull();
+    expect(body).toContain("- ~~~text");
+    expect(body).toContain("  c9:");
+  });
+
+  it("keeps endmatter after a continuation-line fence inside a list ends", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "- Example:",
+      "",
+      "  ~~~text",
+      "  example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata code examples and raw HTML blocks", () => {
+  it("does not enter HTML-comment state from a four-space indented example", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "    <!--",
+      "example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("    <!--");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ignores literal fence lines inside a pre block", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "<pre>",
+      "~~~text",
+      "example line",
+      "</pre>",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<pre>");
+    expect(body).toContain("~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ignores literal fence lines inside a details block", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "<details>",
+      "~~~text",
+      "</details>",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<details>");
+    expect(body).toContain("~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});

@@ -983,3 +983,191 @@ describe("YAML endmatter directly after frontmatter", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("YAML endmatter after a list-container fence ends at a column-zero fence", () => {
+  const markdown = [
+    "Intro paragraph.",
+    "",
+    "- ~~~text",
+    "  example line",
+    "~~~",
+    "---",
+    "comments:",
+    "  c9:",
+    "    body: Example only.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("keeps the following YAML example in the body", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 0, suggestions: 0 });
+    expect(extractRoughdraftReviewIndex(markdown).items).toEqual([]);
+  });
+
+  it("appends a new metadata block instead of merging into the fenced example", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated).toContain(
+      "- ~~~text\n  example line\n~~~\n---\ncomments:\n  c9:",
+    );
+    expect(updated.match(/^comments:$/gm)).toHaveLength(2);
+    expect(updated).toContain("  c9:");
+    expect(updated).not.toContain(
+      '  c9:\n    body: Example only.\n    by: user\n    at: "2026-04-28T12:00:00.000Z"\n  c1:',
+    );
+  });
+});
+
+describe("YAML endmatter after a continuation-line list fence", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "- Example:",
+    "",
+    "  ~~~text",
+    "  example line",
+    "",
+    "Unindented paragraph.",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("ends a continuation-line fence when its list container ends", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("merges a second document comment into the existing metadata block", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+});
+
+describe("YAML endmatter after an indented HTML-comment example", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "    <!--",
+    "example line",
+    "",
+    "Unindented paragraph.",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("does not enter HTML-comment state from four-space indented code", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("merges a second document comment into the existing metadata block", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+});
+
+describe("YAML endmatter after a raw HTML block containing a fence line", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "<pre>",
+    "~~~text",
+    "example line",
+    "</pre>",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("ignores literal fence lines inside a raw HTML block", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("merges a second document comment into the existing metadata block", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+
+  it("ignores a fence line inside a details block", () => {
+    const withDetails = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "<details>",
+      "~~~text",
+      "</details>",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const result = validateRoughdraftMarkdown(withDetails);
+    expect(result.ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(withDetails).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+});
