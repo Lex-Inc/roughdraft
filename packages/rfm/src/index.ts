@@ -1169,15 +1169,24 @@ function hasDocumentLevelComment(parsed: Record<string, unknown>): boolean {
 function findFinalYamlEndmatter(
   markdown: string,
 ): { raw: string; yaml: string; offset: number } | null {
-  const matches = [...markdown.matchAll(/\n---[ \t]*\r?\n/g)];
+  const matches = [...markdown.matchAll(/\n---[ \t]*(?=\r?\n|$)/g)];
   const last = matches.at(-1);
   if (!last || last.index === undefined) return null;
 
-  const raw = markdown.slice(last.index);
+  // A trailing `---` with only whitespace after it closes the endmatter.
+  // Use the block before it, without the closing delimiter, as the endmatter.
+  const afterLast = markdown.slice(last.index + last[0].length);
+  const closing = afterLast.trim() === "";
+  const match = closing ? matches.at(-2) : last;
+  if (!match || match.index === undefined) return null;
+
+  const raw = closing
+    ? markdown.slice(match.index, last.index).replace(/\s*$/, "\n")
+    : markdown.slice(match.index);
   return {
     raw,
     yaml: raw.replace(/^\n---[ \t]*\r?\n/, ""),
-    offset: last.index,
+    offset: match.index,
   };
 }
 

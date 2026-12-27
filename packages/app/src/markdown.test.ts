@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  splitYamlDocumentMetadata,
   splitYamlFrontmatter,
   toHtml,
   toMarkdown,
@@ -173,5 +174,42 @@ describe("toMarkdown", () => {
     expect(
       toMarkdown(`<div ${rawMarkdownBlockAttribute}="${encoded}"></div>`),
     ).toBe(protectedMarkdown);
+  });
+});
+
+describe("splitYamlDocumentMetadata", () => {
+  it("reads YAML endmatter closed with a trailing --- and drops the closing delimiter", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "  c2:",
+      "    body: Because.",
+      "    by: AI",
+      '    at: "2026-12-27T11:00:00.000Z"',
+      "    re: c1",
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(body).toBe("Intro {==target==}{>>Why?<<}{#c1}.\n");
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("re: c1");
+    expect(endmatter).not.toContain("---\n---");
+    expect(endmatter!.trimEnd().endsWith("---")).toBe(false);
+  });
+
+  it("does not treat a body ending in a horizontal rule as endmatter", () => {
+    const input = "Intro\n\n---\n\nMore text\n\n---\n";
+    expect(splitYamlDocumentMetadata(input)).toEqual({
+      frontmatter: null,
+      body: input,
+      endmatter: null,
+    });
   });
 });

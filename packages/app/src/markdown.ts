@@ -269,14 +269,26 @@ export function splitYamlDocumentMetadata(
   markdown: string,
 ): YamlDocumentMetadataSplit {
   const { frontmatter, body } = splitYamlFrontmatter(markdown);
-  const matches = [...body.matchAll(/\n---[ \t]*\r?\n/g)];
-  const match = matches.at(-1);
+  const matches = [...body.matchAll(/\n---[ \t]*(?=\r?\n|$)/g)];
+  const last = matches.at(-1);
 
+  if (!last || last.index === undefined) {
+    return { frontmatter, body, endmatter: null };
+  }
+
+  // A trailing `---` with only whitespace after it closes the endmatter. The
+  // block between it and the previous delimiter is the endmatter; keep the
+  // canonical form without the closing delimiter.
+  const afterLast = body.slice(last.index + last[0].length);
+  const closing = afterLast.trim() === "";
+  const match = closing ? matches.at(-2) : last;
   if (!match || match.index === undefined) {
     return { frontmatter, body, endmatter: null };
   }
 
-  const endmatter = body.slice(match.index);
+  const endmatter = closing
+    ? `${body.slice(match.index, last.index).replace(/\s*$/, "\n")}`
+    : body.slice(match.index);
   const candidate = endmatter.replace(/^\n/, "");
 
   const precedingBody = body.slice(0, match.index);

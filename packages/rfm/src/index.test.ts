@@ -617,3 +617,42 @@ describe("RFM mutation helpers", () => {
     });
   });
 });
+
+describe("YAML endmatter with a closing delimiter", () => {
+  const closed = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "  c2:",
+    "    body: Reply text",
+    "    by: AI",
+    '    at: "2026-04-28T12:01:00.000Z"',
+    "    re: c1",
+    "---",
+    "",
+  ].join("\n");
+
+  it("validates and indexes the endmatter without treating it as body text", () => {
+    const result = validateRoughdraftMarkdown(closed);
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toMatchObject({ comments: 2, suggestions: 0 });
+  });
+
+  it("rewrites replies in canonical form without the closing delimiter", () => {
+    const updated = appendRoughdraftReply(closed, {
+      parentId: "c1",
+      message: "Another reply",
+      at: "2026-04-28T12:02:00.000Z",
+    });
+
+    expect(updated).toContain("body: Another reply");
+    expect(updated).toContain("re: c1");
+    expect(updated.match(/^---$/gm)).toHaveLength(1);
+    expect(updated).not.toContain("comments:\n  c1: by: user");
+  });
+});
