@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  appendRoughdraftReply,
   appendRoughdraftDocumentComment,
+  appendRoughdraftReply,
   extractRoughdraftReviewIndex,
   markRoughdraftResolved,
   validateRoughdraftMarkdown,
@@ -808,5 +808,79 @@ describe("YAML endmatter after frontmatter with a fence literal", () => {
     expect(updated.match(/^comments:$/gm)).toHaveLength(1);
     expect(updated).toContain("c1:");
     expect(updated).toContain("c2:");
+  });
+});
+
+describe("YAML endmatter after column-zero closing fences", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "```text",
+    "example line",
+    "```",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("indexes the endmatter after a column-zero closing fence", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("appends a document comment without reusing the endmatter comment", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+});
+
+describe("YAML endmatter directly after frontmatter", () => {
+  const markdown = ["---", "title: Example", "---", ""].join("\n");
+
+  it("indexes a document comment appended to a frontmatter-only file", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated).toContain("comments:");
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("merges a second document comment into the same metadata block", () => {
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "First note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    const second = appendRoughdraftDocumentComment(first, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+
+    expect(second.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(second).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
   });
 });

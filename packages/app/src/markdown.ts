@@ -308,8 +308,8 @@ function matchFenceOpening(line: string): FenceState | null {
 
 function matchFenceClosing(line: string, fence: FenceState): boolean {
   const closing = line.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
-  if (!closing?.[1] || !closing[2]) return false;
-  const indent = closing[1].replace(/\t/g, "    ").length;
+  if (!closing || !closing[2]) return false;
+  const indent = (closing[1] ?? "").replace(/\t/g, "    ").length;
   return (
     indent <= fence.maxIndent &&
     closing[2][0] === fence.marker &&

@@ -1194,8 +1194,8 @@ function matchFenceOpening(line: string): FenceState | null {
 
 function matchFenceClosing(line: string, fence: FenceState): boolean {
   const closing = line.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
-  if (!closing?.[1] || !closing[2]) return false;
-  const indent = closing[1].replace(/\t/g, "    ").length;
+  if (!closing || !closing[2]) return false;
+  const indent = (closing[1] ?? "").replace(/\t/g, "    ").length;
   return (
     indent <= fence.maxIndent &&
     closing[2][0] === fence.marker &&
@@ -1223,7 +1223,7 @@ function findYamlEndmatterDelimiterMatches(
       const opening = matchFenceOpening(line);
       if (opening) {
         fence = opening;
-      } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
+      } else if ((lineStart > start || start > 0) && /^---[ \t]*$/.test(line)) {
         const contentLength = rawLine.endsWith("\r")
           ? rawLine.length - 1
           : rawLine.length;
@@ -1482,4 +1482,5 @@ function findCanonicalMetadataStart(
 function isValidDateTime(value: string): boolean {
   return dateTimePattern.test(value) && !Number.isNaN(Date.parse(value));
 }
+
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";

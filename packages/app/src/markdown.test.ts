@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  rawMarkdownBlockAttribute,
   splitYamlDocumentMetadata,
   splitYamlFrontmatter,
   toHtml,
   toMarkdown,
-  rawMarkdownBlockAttribute,
 } from "./markdown";
 
 function readMarkdownFixture(name: string): string {
@@ -281,6 +281,32 @@ describe("splitYamlDocumentMetadata list-container fences", () => {
     expect(endmatter).toContain("c1:");
     expect(body).toContain("- ~~~text");
     expect(body).toContain("  ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata column-zero closing fences", () => {
+  it("keeps endmatter after a closed column-zero fenced block", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "```text",
+      "example line",
+      "```",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("```text");
     expect(body).not.toContain("comments:");
   });
 });
