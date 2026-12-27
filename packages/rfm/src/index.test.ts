@@ -727,3 +727,86 @@ describe("ordinary body sections around horizontal rules", () => {
     expect(extractRoughdraftReviewIndex(markdown).items).toEqual([]);
   });
 });
+
+describe("YAML endmatter after list-container fences", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "- ~~~text",
+    "  example line",
+    "  ~~~",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("indexes the endmatter after a closed fence in a list item", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("appends a document comment without reusing the endmatter comment", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^---$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+});
+
+describe("YAML endmatter after frontmatter with a fence literal", () => {
+  const markdown = [
+    "---",
+    "title: Example",
+    "fence: |",
+    "  ~~~",
+    "---",
+    "",
+    "# Draft",
+    "",
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("ignores frontmatter YAML when scanning review fences and endmatter", () => {
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("appends a document comment without adding a second metadata block", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^---$/gm)).toHaveLength(3);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+  });
+});

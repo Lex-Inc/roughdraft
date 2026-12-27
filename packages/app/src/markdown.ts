@@ -269,12 +269,61 @@ export function prependYamlFrontmatter(
  * Find `---` line delimiters outside fenced code blocks. A fence that is never
  * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
  */
+interface FenceState {
+  marker: "`" | "~";
+  length: number;
+  maxIndent: number;
+}
+
+function fencePrefixInfo(
+  line: string,
+): { content: string; containerIndent: number; hasList: boolean } | null {
+  const match = line.match(
+    /^([ \t]{0,3})((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/,
+  );
+  if (!match) return null;
+  const lead = match[1] ?? "";
+  const markers = match[2] ?? "";
+  if (!markers && lead.length > 3) return null;
+  return {
+    content: match[3] ?? "",
+    containerIndent: lead.length + markers.length,
+    hasList: markers.length > 0,
+  };
+}
+
+function matchFenceOpening(line: string): FenceState | null {
+  const info = fencePrefixInfo(line);
+  if (!info) return null;
+  const opening = info.content.match(/^(`{3,}|~{3,})(.*)$/);
+  if (!opening?.[1]) return null;
+  const marker = opening[1][0] as "`" | "~";
+  if (marker === "`" && (opening[2] ?? "").includes("`")) return null;
+  return {
+    marker,
+    length: opening[1].length,
+    maxIndent: info.hasList ? info.containerIndent + 3 : 3,
+  };
+}
+
+function matchFenceClosing(line: string, fence: FenceState): boolean {
+  const closing = line.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
+  if (!closing?.[1] || !closing[2]) return false;
+  const indent = closing[1].replace(/\t/g, "    ").length;
+  return (
+    indent <= fence.maxIndent &&
+    closing[2][0] === fence.marker &&
+    closing[2].length >= fence.length
+  );
+}
+
 function findYamlEndmatterDelimiterMatches(
   text: string,
+  start = 0,
 ): Array<{ index: number; length: number }> {
   const matches: Array<{ index: number; length: number }> = [];
-  let fence: { char: string; length: number } | null = null;
-  let lineStart = 0;
+  let fence: FenceState | null = null;
+  let lineStart = start;
 
   while (lineStart <= text.length) {
     const newline = text.indexOf("\n", lineStart);
@@ -283,22 +332,12 @@ function findYamlEndmatterDelimiterMatches(
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 
     if (fence) {
-      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
-      if (
-        closing?.[1] &&
-        closing[1][0] === fence.char &&
-        closing[1].length >= fence.length
-      ) {
-        fence = null;
-      }
+      if (matchFenceClosing(line, fence)) fence = null;
     } else {
-      const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (
-        opening?.[1] &&
-        !(opening[1][0] === "`" && (opening[2] ?? "").includes("`"))
-      ) {
-        fence = { char: opening[1][0]!, length: opening[1].length };
-      } else if (lineStart > 0 && /^---[ \t]*$/.test(line)) {
+      const opening = matchFenceOpening(line);
+      if (opening) {
+        fence = opening;
+      } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
         const contentLength = rawLine.endsWith("\r")
           ? rawLine.length - 1
           : rawLine.length;

@@ -105,6 +105,7 @@ interface ReplyReference {
 interface FenceState {
   marker: "`" | "~";
   length: number;
+  maxIndent: number;
 }
 
 interface ParsedComment {
@@ -291,7 +292,7 @@ export function validateRoughdraftMarkdown(
     }
   };
 
-  let offset = 0;
+  let offset = findYamlFrontmatterBodyStart(markdown);
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
 
@@ -500,7 +501,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
     });
   };
 
-  let offset = 0;
+  let offset = findYamlFrontmatterBodyStart(markdown);
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
 
@@ -777,26 +778,11 @@ function matchFence(
 ): { fence: FenceState } | null {
   const lineEnd = nextLineOffset(markdown, offset);
   const line = markdown.slice(offset, lineEnd).replace(/\r?\n$/, "");
-  const match = line.match(/^[ \t]{0,3}(`{3,}|~{3,})/);
-  if (!match) return null;
-
-  const markerText = match[1] ?? "";
-  const marker = markerText[0] as "`" | "~";
-
-  if (!fence) {
-    return {
-      fence: {
-        marker,
-        length: markerText.length,
-      },
-    };
+  if (fence) {
+    return matchFenceClosing(line, fence) ? { fence } : null;
   }
-
-  if (fence.marker !== marker || markerText.length < fence.length) {
-    return null;
-  }
-
-  return { fence };
+  const opening = matchFenceOpening(line);
+  return opening ? { fence: opening } : null;
 }
 
 function matchInlineCodeSpan(markdown: string, offset: number): number | null {
@@ -1114,7 +1100,8 @@ function parseRoughdraftEndmatter(markdown: string): RoughdraftEndmatter {
   try {
     parsed = parseYaml(match.yaml);
   } catch (error) {
-    if (!match.raw.includes("{#") || !looksLikeReviewEndmatterYaml(match.yaml)) return empty;
+    if (!match.raw.includes("{#") || !looksLikeReviewEndmatterYaml(match.yaml))
+      return empty;
 
     return {
       ...empty,
@@ -1174,12 +1161,55 @@ function looksLikeReviewEndmatterYaml(yaml: string): boolean {
  * Find `---` line delimiters outside fenced code blocks. A fence that is never
  * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
  */
+function fencePrefixInfo(
+  line: string,
+): { content: string; containerIndent: number; hasList: boolean } | null {
+  const match = line.match(
+    /^([ \t]{0,3})((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/,
+  );
+  if (!match) return null;
+  const lead = match[1] ?? "";
+  const markers = match[2] ?? "";
+  if (!markers && lead.length > 3) return null;
+  return {
+    content: match[3] ?? "",
+    containerIndent: lead.length + markers.length,
+    hasList: markers.length > 0,
+  };
+}
+
+function matchFenceOpening(line: string): FenceState | null {
+  const info = fencePrefixInfo(line);
+  if (!info) return null;
+  const opening = info.content.match(/^(`{3,}|~{3,})(.*)$/);
+  if (!opening?.[1]) return null;
+  const marker = opening[1][0] as "`" | "~";
+  if (marker === "`" && (opening[2] ?? "").includes("`")) return null;
+  return {
+    marker,
+    length: opening[1].length,
+    maxIndent: info.hasList ? info.containerIndent + 3 : 3,
+  };
+}
+
+function matchFenceClosing(line: string, fence: FenceState): boolean {
+  const closing = line.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
+  if (!closing?.[1] || !closing[2]) return false;
+  const indent = closing[1].replace(/\t/g, "    ").length;
+  return (
+    indent <= fence.maxIndent &&
+    closing[2][0] === fence.marker &&
+    closing[2].length >= fence.length
+  );
+}
+
 function findYamlEndmatterDelimiterMatches(
   text: string,
+  start = 0,
 ): Array<{ index: number; length: number }> {
   const matches: Array<{ index: number; length: number }> = [];
-  let fence: { char: string; length: number } | null = null;
-  let lineStart = 0;
+  let fence: FenceState | null = null;
+  let lineStart = start;
 
   while (lineStart <= text.length) {
     const newline = text.indexOf("\n", lineStart);
@@ -1188,22 +1218,12 @@ function findYamlEndmatterDelimiterMatches(
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 
     if (fence) {
-      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
-      if (
-        closing?.[1] &&
-        closing[1][0] === fence.char &&
-        closing[1].length >= fence.length
-      ) {
-        fence = null;
-      }
+      if (matchFenceClosing(line, fence)) fence = null;
     } else {
-      const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (
-        opening?.[1] &&
-        !(opening[1][0] === "`" && (opening[2] ?? "").includes("`"))
-      ) {
-        fence = { char: opening[1][0]!, length: opening[1].length };
-      } else if (lineStart > 0 && /^---[ \t]*$/.test(line)) {
+      const opening = matchFenceOpening(line);
+      if (opening) {
+        fence = opening;
+      } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
         const contentLength = rawLine.endsWith("\r")
           ? rawLine.length - 1
           : rawLine.length;
@@ -1217,11 +1237,50 @@ function findYamlEndmatterDelimiterMatches(
 
   return matches;
 }
+function isYamlFrontmatterDelimiter(line: string): boolean {
+  return /^(?:---|\.\.\.)[ \t]*$/.test(line.replace(/\r$/, ""));
+}
+
+function findYamlFrontmatterBodyStart(markdown: string): number {
+  const opening = markdown.match(/^---[ \t]*(?:\r\n|\n)/);
+  if (!opening) return 0;
+
+  let lineStart = opening[0].length;
+  while (lineStart < markdown.length) {
+    const newline = markdown.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? markdown.length : newline + 1;
+    const line = markdown.slice(
+      lineStart,
+      newline === -1 ? lineEnd : lineEnd - 1,
+    );
+    if (isYamlFrontmatterDelimiter(line)) {
+      let bodyStart = lineEnd;
+      while (bodyStart < markdown.length) {
+        const blankNewline = markdown.indexOf("\n", bodyStart);
+        const blankEnd =
+          blankNewline === -1 ? markdown.length : blankNewline + 1;
+        const blankLine = markdown.slice(
+          bodyStart,
+          blankNewline === -1 ? blankEnd : blankEnd - 1,
+        );
+        if (blankLine.replace(/\r$/, "").trim() !== "") break;
+        bodyStart = blankEnd;
+      }
+      return bodyStart;
+    }
+    lineStart = lineEnd;
+  }
+
+  return 0;
+}
 
 function findFinalYamlEndmatter(
   markdown: string,
 ): { raw: string; yaml: string; offset: number } | null {
-  const matches = findYamlEndmatterDelimiterMatches(markdown);
+  const matches = findYamlEndmatterDelimiterMatches(
+    markdown,
+    findYamlFrontmatterBodyStart(markdown),
+  );
   const last = matches.at(-1);
   if (!last) return null;
 

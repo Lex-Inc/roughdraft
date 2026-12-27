@@ -257,3 +257,30 @@ describe("splitYamlDocumentMetadata closing delimiter whitespace", () => {
     });
   });
 });
+
+describe("splitYamlDocumentMetadata list-container fences", () => {
+  it("keeps endmatter after a closed fenced block inside a list item", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "- ~~~text",
+      "  example line",
+      "  ~~~",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("- ~~~text");
+    expect(body).toContain("  ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});
