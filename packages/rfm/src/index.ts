@@ -106,6 +106,8 @@ interface FenceState {
   marker: "`" | "~";
   length: number;
   maxIndent: number;
+  /** Column where the list container's content starts, when the fence opened in a list item. */
+  containerIndent?: number;
 }
 
 interface ParsedComment {
@@ -303,6 +305,9 @@ export function validateRoughdraftMarkdown(
         fence = fence ? null : fenceMatch.fence;
         offset = nextLineOffset(markdown, offset);
         continue;
+      }
+      if (fence && fenceContainerEnded(lineAt(markdown, offset), fence)) {
+        fence = null;
       }
     }
 
@@ -512,6 +517,9 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
         fence = fence ? null : fenceMatch.fence;
         offset = nextLineOffset(markdown, offset);
         continue;
+      }
+      if (fence && fenceContainerEnded(lineAt(markdown, offset), fence)) {
+        fence = null;
       }
     }
 
@@ -771,13 +779,17 @@ function nextLineOffset(markdown: string, offset: number): number {
   return nextNewline === -1 ? markdown.length : nextNewline + 1;
 }
 
+function lineAt(markdown: string, offset: number): string {
+  const lineEnd = nextLineOffset(markdown, offset);
+  return markdown.slice(offset, lineEnd).replace(/\r?\n$/, "");
+}
+
 function matchFence(
   markdown: string,
   offset: number,
   fence: FenceState | null,
 ): { fence: FenceState } | null {
-  const lineEnd = nextLineOffset(markdown, offset);
-  const line = markdown.slice(offset, lineEnd).replace(/\r?\n$/, "");
+  const line = lineAt(markdown, offset);
   if (fence) {
     return matchFenceClosing(line, fence) ? { fence } : null;
   }
@@ -1161,19 +1173,32 @@ function looksLikeReviewEndmatterYaml(yaml: string): boolean {
  * Find `---` line delimiters outside fenced code blocks. A fence that is never
  * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
  */
+function indentationColumns(value: string): number {
+  let column = 0;
+  for (const ch of value) {
+    if (ch === "\t") column += 4 - (column % 4);
+    else column += 1;
+  }
+  return column;
+}
+
+function leadingIndentColumns(line: string): number {
+  return indentationColumns(/^[ \t]*/.exec(line)?.[0] ?? "");
+}
+
 function fencePrefixInfo(
   line: string,
 ): { content: string; containerIndent: number; hasList: boolean } | null {
-  const match = line.match(
-    /^([ \t]{0,3})((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/,
-  );
+  const match = line.match(/^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/);
   if (!match) return null;
   const lead = match[1] ?? "";
   const markers = match[2] ?? "";
-  if (!markers && lead.length > 3) return null;
+  // A tab expands to the next four-column stop; a tab-indented line is an
+  // indented code block, not a fence opener.
+  if (indentationColumns(lead) > 3) return null;
   return {
     content: match[3] ?? "",
-    containerIndent: lead.length + markers.length,
+    containerIndent: indentationColumns(lead + markers),
     hasList: markers.length > 0,
   };
 }
@@ -1189,18 +1214,24 @@ function matchFenceOpening(line: string): FenceState | null {
     marker,
     length: opening[1].length,
     maxIndent: info.hasList ? info.containerIndent + 3 : 3,
+    ...(info.hasList ? { containerIndent: info.containerIndent } : {}),
   };
 }
 
 function matchFenceClosing(line: string, fence: FenceState): boolean {
   const closing = line.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
   if (!closing || !closing[2]) return false;
-  const indent = (closing[1] ?? "").replace(/\t/g, "    ").length;
+  const indent = indentationColumns(closing[1] ?? "");
   return (
     indent <= fence.maxIndent &&
     closing[2][0] === fence.marker &&
     closing[2].length >= fence.length
   );
+}
+
+function fenceContainerEnded(line: string, fence: FenceState): boolean {
+  if (fence.containerIndent === undefined || line.trim() === "") return false;
+  return leadingIndentColumns(line) < fence.containerIndent;
 }
 
 function findYamlEndmatterDelimiterMatches(
@@ -1209,6 +1240,7 @@ function findYamlEndmatterDelimiterMatches(
 ): Array<{ index: number; length: number }> {
   const matches: Array<{ index: number; length: number }> = [];
   let fence: FenceState | null = null;
+  let inHtmlComment = false;
   let lineStart = start;
 
   while (lineStart <= text.length) {
@@ -1217,17 +1249,38 @@ function findYamlEndmatterDelimiterMatches(
     const rawLine = text.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 
+    let closedFenceLine = false;
     if (fence) {
-      if (matchFenceClosing(line, fence)) fence = null;
-    } else {
-      const opening = matchFenceOpening(line);
-      if (opening) {
-        fence = opening;
-      } else if ((lineStart > start || start > 0) && /^---[ \t]*$/.test(line)) {
-        const contentLength = rawLine.endsWith("\r")
-          ? rawLine.length - 1
-          : rawLine.length;
-        matches.push({ index: lineStart - 1, length: contentLength + 1 });
+      if (matchFenceClosing(line, fence)) {
+        fence = null;
+        closedFenceLine = true;
+      } else if (fenceContainerEnded(line, fence)) {
+        fence = null;
+      } else {
+        if (newline === -1) break;
+        lineStart = newline + 1;
+        continue;
+      }
+    }
+
+    if (!fence && !closedFenceLine) {
+      if (inHtmlComment) {
+        if (line.includes("-->")) inHtmlComment = false;
+      } else if (/^[ \t]*<!--/.test(line)) {
+        if (!line.includes("-->")) inHtmlComment = true;
+      } else {
+        const opening = matchFenceOpening(line);
+        if (opening) {
+          fence = opening;
+        } else if (
+          (lineStart > start || start > 0) &&
+          /^---[ \t]*$/.test(line)
+        ) {
+          const contentLength = rawLine.endsWith("\r")
+            ? rawLine.length - 1
+            : rawLine.length;
+          matches.push({ index: lineStart - 1, length: contentLength + 1 });
+        }
       }
     }
 

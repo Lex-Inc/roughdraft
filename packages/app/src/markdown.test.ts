@@ -285,6 +285,83 @@ describe("splitYamlDocumentMetadata list-container fences", () => {
   });
 });
 
+describe("splitYamlDocumentMetadata implicit and non-fence containers", () => {
+  it("keeps endmatter after a list-container fence ends implicitly", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "- ~~~text",
+      "  example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("treats a tab-indented fence example as an indented code block", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "\t~~~text",
+      "\texample line",
+      "\t~~~",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("\t~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ignores literal fence lines inside HTML comments", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "<!--",
+      "~~~text",
+      "example line",
+      "-->",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<!--");
+    expect(body).not.toContain("comments:");
+  });
+});
+
 describe("splitYamlDocumentMetadata column-zero closing fences", () => {
   it("keeps endmatter after a closed column-zero fenced block", () => {
     const input = [

@@ -811,6 +811,105 @@ describe("YAML endmatter after frontmatter with a fence literal", () => {
   });
 });
 
+describe("YAML endmatter when list-container fences end implicitly or are not fences", () => {
+  it("ends a fenced block when its list container ends", () => {
+    const markdown = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "- ~~~text",
+      "  example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c2:");
+  });
+
+  it("treats a tab-indented fence example as an indented code block", () => {
+    const markdown = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "\t~~~text",
+      "\texample line",
+      "\t~~~",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c2:");
+  });
+
+  it("ignores literal fence lines inside HTML comments", () => {
+    const markdown = [
+      "<!--",
+      "~~~text",
+      "example line",
+      "-->",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c2:");
+  });
+});
+
 describe("YAML endmatter after column-zero closing fences", () => {
   const markdown = [
     "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
