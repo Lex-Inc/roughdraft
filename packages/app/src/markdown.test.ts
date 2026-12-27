@@ -234,4 +234,26 @@ describe("splitYamlDocumentMetadata closing delimiter whitespace", () => {
     expect(endmatter).toContain("      Reply  \n\n\n");
     expect(endmatter).not.toContain("---\n---");
   });
+
+  it("ignores delimiters inside an EOF-terminated fenced YAML example", () => {
+    const input = [
+      "# Doc",
+      "",
+      "```yaml",
+      "---",
+      "comments:",
+      "  c1:",
+      '    body: "Example {#c1}"',
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    expect(splitYamlDocumentMetadata(input)).toEqual({
+      frontmatter: null,
+      body: input,
+      endmatter: null,
+    });
+  });
 });

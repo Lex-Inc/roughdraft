@@ -1114,7 +1114,7 @@ function parseRoughdraftEndmatter(markdown: string): RoughdraftEndmatter {
   try {
     parsed = parseYaml(match.yaml);
   } catch (error) {
-    if (!match.raw.includes("{#")) return empty;
+    if (!match.raw.includes("{#") || !looksLikeReviewEndmatterYaml(match.yaml)) return empty;
 
     return {
       ...empty,
@@ -1166,19 +1166,71 @@ function hasDocumentLevelComment(parsed: Record<string, unknown>): boolean {
   return false;
 }
 
+function looksLikeReviewEndmatterYaml(yaml: string): boolean {
+  return /^(?:comments|suggestions):[ \t]*(?:\r?\n|$)/m.test(yaml);
+}
+
+/**
+ * Find `---` line delimiters outside fenced code blocks. A fence that is never
+ * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
+ */
+function findYamlEndmatterDelimiterMatches(
+  text: string,
+): Array<{ index: number; length: number }> {
+  const matches: Array<{ index: number; length: number }> = [];
+  let fence: { char: string; length: number } | null = null;
+  let lineStart = 0;
+
+  while (lineStart <= text.length) {
+    const newline = text.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const rawLine = text.slice(lineStart, lineEnd);
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+
+    if (fence) {
+      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (
+        closing?.[1] &&
+        closing[1][0] === fence.char &&
+        closing[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+    } else {
+      const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (
+        opening?.[1] &&
+        !(opening[1][0] === "`" && (opening[2] ?? "").includes("`"))
+      ) {
+        fence = { char: opening[1][0]!, length: opening[1].length };
+      } else if (lineStart > 0 && /^---[ \t]*$/.test(line)) {
+        const contentLength = rawLine.endsWith("\r")
+          ? rawLine.length - 1
+          : rawLine.length;
+        matches.push({ index: lineStart - 1, length: contentLength + 1 });
+      }
+    }
+
+    if (newline === -1) break;
+    lineStart = newline + 1;
+  }
+
+  return matches;
+}
+
 function findFinalYamlEndmatter(
   markdown: string,
 ): { raw: string; yaml: string; offset: number } | null {
-  const matches = [...markdown.matchAll(/\n---[ \t]*(?=\r?\n|$)/g)];
+  const matches = findYamlEndmatterDelimiterMatches(markdown);
   const last = matches.at(-1);
-  if (!last || last.index === undefined) return null;
+  if (!last) return null;
 
   // A trailing `---` with only whitespace after it closes the endmatter.
   // Use the block before it, without the closing delimiter, as the endmatter.
-  const afterLast = markdown.slice(last.index + last[0].length);
+  const afterLast = markdown.slice(last.index + last.length);
   const closing = afterLast.trim() === "";
   const match = closing ? matches.at(-2) : last;
-  if (!match || match.index === undefined) return null;
+  if (!match) return null;
 
   // Keep the newline before the closing delimiter: it belongs to the YAML
   // payload (significant for `|+`/`>+`), so only the `---` line is removed.
