@@ -213,3 +213,25 @@ describe("splitYamlDocumentMetadata", () => {
     });
   });
 });
+
+describe("splitYamlDocumentMetadata closing delimiter whitespace", () => {
+  it("preserves trailing spaces and blank lines in a block scalar", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: |+",
+      "      Reply  ",
+      "",
+      "",
+      "---",
+      "",
+    ].join("\n");
+
+    const { endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("      Reply  \n\n\n");
+    expect(endmatter).not.toContain("---\n---");
+  });
+});

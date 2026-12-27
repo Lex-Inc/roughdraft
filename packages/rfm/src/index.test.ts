@@ -656,3 +656,27 @@ describe("YAML endmatter with a closing delimiter", () => {
     expect(updated).not.toContain("comments:\n  c1: by: user");
   });
 });
+
+describe("YAML endmatter blocks with trailing whitespace", () => {
+  it("keeps a |+ block scalar payload intact when closing delimiter is removed", () => {
+    const markdown = [
+      "# Draft",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: |+",
+      "      Reply  ",
+      "    by: AI",
+      '    at: "2026-04-28T12:01:00.000Z"',
+      "",
+      "",
+      "---",
+      "",
+    ].join("\n");
+
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1 });
+  });
+});

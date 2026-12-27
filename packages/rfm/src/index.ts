@@ -1180,8 +1180,10 @@ function findFinalYamlEndmatter(
   const match = closing ? matches.at(-2) : last;
   if (!match || match.index === undefined) return null;
 
+  // Keep the newline before the closing delimiter: it belongs to the YAML
+  // payload (significant for `|+`/`>+`), so only the `---` line is removed.
   const raw = closing
-    ? markdown.slice(match.index, last.index).replace(/\s*$/, "\n")
+    ? markdown.slice(match.index, last.index + 1)
     : markdown.slice(match.index);
   return {
     raw,

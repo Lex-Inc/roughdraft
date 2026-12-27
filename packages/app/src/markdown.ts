@@ -286,8 +286,10 @@ export function splitYamlDocumentMetadata(
     return { frontmatter, body, endmatter: null };
   }
 
+  // Keep the newline before the closing delimiter: it belongs to the YAML
+  // payload (significant for `|+`/`>+`), so only the `---` line is removed.
   const endmatter = closing
-    ? `${body.slice(match.index, last.index).replace(/\s*$/, "\n")}`
+    ? body.slice(match.index, last.index + 1)
     : body.slice(match.index);
   const candidate = endmatter.replace(/^\n/, "");
 
