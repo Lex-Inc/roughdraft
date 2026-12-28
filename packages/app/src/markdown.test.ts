@@ -466,6 +466,32 @@ describe("splitYamlDocumentMetadata code examples and raw HTML blocks", () => {
     expect(body).not.toContain("comments:");
   });
 
+  it("ends an HTML comment when its list container ends", () => {
+    const input = [
+      "- Item",
+      "",
+      "  <!--",
+      "  comment in a list",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+
   it("ignores literal fence lines inside a pre block", () => {
     const input = [
       "Intro {==target==}{>>Why?<<}{#c1}.",

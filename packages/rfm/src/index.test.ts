@@ -1357,4 +1357,36 @@ describe("YAML endmatter appended after an open HTML context", () => {
       extractRoughdraftReviewIndex(first).items.map((item) => item.id),
     ).toEqual(["c1"]);
   });
+  it("ends an HTML comment when its list container ends", () => {
+    const markdown = [
+      "- Item",
+      "",
+      "  <!--",
+      "  comment in a list",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
 });

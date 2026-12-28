@@ -426,6 +426,7 @@ function findYamlEndmatterDelimiterMatches(
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   const listIndents: number[] = [];
+  let htmlCommentContainerIndent: number | undefined;
   let lineStart = start;
 
   while (lineStart <= text.length) {
@@ -452,30 +453,60 @@ function findYamlEndmatterDelimiterMatches(
 
     if (!fence && !closedFenceLine) {
       if (inHtmlComment) {
-        if (line.includes("-->")) inHtmlComment = false;
-      } else if (htmlBlock) {
-        if (htmlBlock.kind === "blank") {
-          if (line.trim() === "") htmlBlock = null;
-        } else if (htmlBlock.end.test(line)) {
-          htmlBlock = null;
+        if (line.includes("-->")) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+        } else if (
+          htmlCommentContainerIndent !== undefined &&
+          line.trim() !== "" &&
+          leadingIndentColumns(line) < htmlCommentContainerIndent
+        ) {
+          // The list container that held the HTML comment ended, so the
+          // comment ends with it even without an explicit `-->`.
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
         }
-      } else if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
-        if (!line.includes("-->")) inHtmlComment = true;
-      } else {
-        updateListContext(listIndents, line);
-        const started = htmlBlockStart(line);
-        if (started !== "done") {
-          if (started) {
-            htmlBlock = started;
-          } else {
-            const opening = matchFenceOpening(line, listIndents);
-            if (opening) {
-              fence = opening;
-            } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
-              const contentLength = rawLine.endsWith("\r")
-                ? rawLine.length - 1
-                : rawLine.length;
-              matches.push({ index: lineStart - 1, length: contentLength + 1 });
+      }
+      if (!inHtmlComment) {
+        if (htmlBlock) {
+          if (htmlBlock.kind === "blank") {
+            if (line.trim() === "") htmlBlock = null;
+          } else if (htmlBlock.end.test(line)) {
+            htmlBlock = null;
+          }
+        } else if (
+          leadingIndentColumns(line) <= 3 &&
+          /^[ \t]*<!--/.test(line)
+        ) {
+          if (!line.includes("-->")) {
+            inHtmlComment = true;
+            const indent = leadingIndentColumns(line);
+            while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+              listIndents.pop();
+            }
+            const active = listIndents[listIndents.length - 1] ?? 0;
+            htmlCommentContainerIndent =
+              active > 0 && indent >= active ? active : undefined;
+          }
+        } else {
+          updateListContext(listIndents, line);
+          const started = htmlBlockStart(line);
+          if (started !== "done") {
+            if (started) {
+              htmlBlock = started;
+            } else {
+              const opening = matchFenceOpening(line, listIndents);
+              if (opening) {
+                fence = opening;
+              } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
+                const contentLength = rawLine.endsWith("\r")
+                  ? rawLine.length - 1
+                  : rawLine.length;
+                matches.push({
+                  index: lineStart - 1,
+                  length: contentLength + 1,
+                });
+              }
             }
           }
         }
