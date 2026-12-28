@@ -943,3 +943,85 @@ describe("splitYamlDocumentMetadata ordered list sibling fences", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata tab-expanded list markers", () => {
+  it("keeps endmatter after a tab-indented fence inside a tab-marker list item", () => {
+    const input = [
+      "-\tItem",
+      "\t~~~text",
+      "\texample line",
+      "\t~~~",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("-\tItem");
+    expect(body).toContain("\t~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata nested-list raw HTML blocks", () => {
+  it("recognizes a four-column pre block inside a nested list item", () => {
+    const input = [
+      "- outer",
+      "  - inner",
+      "    <pre>",
+      "    ~~~text",
+      "    </pre>",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("    <pre>");
+    expect(body).toContain("    ~~~text");
+    expect(body).toContain("{#c1}");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata standalone inline-tag HTML blocks", () => {
+  it("recognizes a standalone span line before a literal fence line", () => {
+    const input = [
+      "<span>",
+      "~~~text",
+      "",
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<span>");
+    expect(body).toContain("~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});

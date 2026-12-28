@@ -1933,3 +1933,115 @@ describe("ordered list sibling fences in an existing list", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("YAML endmatter after a tab that follows a list marker", () => {
+  it("expands list-marker tabs from the marker's current column", () => {
+    const markdown = [
+      "-\tItem",
+      "\t~~~text",
+      "\t{==example==}{>>Inside code<<}{#c1}",
+      "\t~~~",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("\t{==example==}{>>Inside code<<}{#c1}");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("YAML endmatter after a nested-list pre block", () => {
+  it("measures HTML indentation relative to the active list container", () => {
+    const markdown = [
+      "- outer",
+      "  - inner",
+      "    <pre>",
+      "    ~~~text",
+      "    </pre>",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("YAML endmatter after a standalone inline-tag HTML block", () => {
+  it("recognizes a standalone span line as a blank-terminated HTML block", () => {
+    const markdown = [
+      "<span>",
+      "~~~text",
+      "",
+      "Body paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("body: Overall note.");
+    expect(updated).toContain("c2:");
+  });
+});

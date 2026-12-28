@@ -381,7 +381,11 @@ export function validateRoughdraftMarkdown(
               line,
               wasPreviousLineParagraph,
             );
-            const started = htmlBlockStart(line, listIndents);
+            const started = htmlBlockStart(
+              line,
+              listIndents,
+              wasPreviousLineParagraph,
+            );
             if (started === "done") {
               skipLine = true;
             } else if (started) {
@@ -690,7 +694,11 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
               line,
               wasPreviousLineParagraph,
             );
-            const started = htmlBlockStart(line, listIndents);
+            const started = htmlBlockStart(
+              line,
+              listIndents,
+              wasPreviousLineParagraph,
+            );
             if (started === "done") {
               skipLine = true;
             } else if (started) {
@@ -1364,8 +1372,8 @@ function isReviewEndmatterOpener(markdown: string, lineStart: number): boolean {
  * Find `---` line delimiters outside fenced code blocks. A fence that is never
  * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
  */
-function indentationColumns(value: string): number {
-  let column = 0;
+function indentationColumns(value: string, startColumn = 0): number {
+  let column = startColumn;
   for (const ch of value) {
     if (ch === "\t") column += 4 - (column % 4);
     else column += 1;
@@ -1379,6 +1387,8 @@ function leadingIndentColumns(line: string): number {
 
 const HTML_BLOCK_TAGS =
   "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+const STANDALONE_HTML_TAG =
+  /^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)$/;
 
 type HtmlBlockState =
   | { kind: "blank" }
@@ -1518,14 +1528,17 @@ function updateListContext(
     const markerText = /^(?:[-+*]|\d{1,9}[.)])/.exec(chunk)?.[0] ?? chunk;
     const padding = chunk.slice(markerText.length);
     const markerStart = indentationColumns(prefix);
-    const paddingColumns = indentationColumns(padding);
+    const markerEnd = markerStart + markerText.length;
+    // Expand tabs in the padding from the column where the marker ends, so
+    // `-\tItem` ends its padding at column 4 rather than column 5.
+    const paddingColumns = indentationColumns(padding, markerEnd) - markerEnd;
     // CommonMark: five or more spaces after a marker (or an empty marker
     // line) put the content at marker width + 1; the extra spaces belong to
     // the content, not to the list container indent.
     const containerIndent =
       paddingColumns === 0 || paddingColumns > 4
-        ? markerStart + markerText.length + 1
-        : markerStart + markerText.length + paddingColumns;
+        ? markerEnd + 1
+        : markerEnd + paddingColumns;
     prefix += chunk;
     if (activeBase !== containerIndent) {
       listIndents.push(containerIndent);
@@ -1540,15 +1553,21 @@ function updateListContext(
 function htmlBlockStart(
   line: string,
   listIndents: number[] = [],
+  previousLineParagraph = false,
 ): HtmlBlockState | "done" | null {
-  if (leadingIndentColumns(line) > 3) return null;
-  const trimmed = line.replace(/^[ \t]*/, "");
+  const indent = leadingIndentColumns(line);
   const activeList =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   const containerIndent =
-    activeList > 0 && leadingIndentColumns(line) >= activeList
-      ? activeList
-      : undefined;
+    activeList > 0 && indent >= activeList ? activeList : undefined;
+  // Measure indentation relative to the active list container, so a raw HTML
+  // block indented inside a nested list item is still recognized.
+  if (
+    containerIndent !== undefined ? indent - containerIndent > 3 : indent > 3
+  ) {
+    return null;
+  }
+  const trimmed = line.replace(/^[ \t]*/, "");
   const until = (end: RegExp, close: string): HtmlBlockState => ({
     kind: "until",
     end,
@@ -1569,6 +1588,14 @@ function htmlBlockStart(
   }
   if (
     new RegExp(`^</?(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)
+  ) {
+    return { kind: "blank" };
+  }
+  // CommonMark HTML block type 7: a complete open or closing tag on a line by
+  // itself starts a blank-terminated block. It cannot interrupt a paragraph.
+  if (
+    !previousLineParagraph &&
+    STANDALONE_HTML_TAG.test(trimmed.replace(/[ \t]+$/, ""))
   ) {
     return { kind: "blank" };
   }
@@ -1758,7 +1785,11 @@ function findYamlEndmatterDelimiterMatches(
               line,
               wasPreviousLineParagraph,
             );
-            const started = htmlBlockStart(line, listIndents);
+            const started = htmlBlockStart(
+              line,
+              listIndents,
+              wasPreviousLineParagraph,
+            );
             if (started !== "done") {
               if (started) {
                 htmlBlock = started;
