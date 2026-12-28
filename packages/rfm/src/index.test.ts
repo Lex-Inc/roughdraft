@@ -1674,3 +1674,106 @@ describe("marker-only list items", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("YAML endmatter after an unmatched leading frontmatter opener", () => {
+  const markdown = ["---", "# Doc", "", "Body.", ""].join("\n");
+
+  it("indexes appended document comments outside the leading rule", () => {
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "First note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(first.match(/^---$/gm)).toHaveLength(2);
+    const validation = validateRoughdraftMarkdown(first);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(first).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+
+    const second = appendRoughdraftDocumentComment(first, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(second.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(second).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("list-container HTML context exits before closing tokens", () => {
+  const endmatterExample = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("opens a top-level fence from a dedented comment closing line", () => {
+    const markdown = ["- Item", "  <!--", "~~~ -->", ...endmatterExample].join(
+      "\n",
+    );
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 0 });
+    expect(extractRoughdraftReviewIndex(markdown).items).toEqual([]);
+  });
+
+  it("opens a top-level fence from a dedented raw HTML closing line", () => {
+    const markdown = [
+      "- Item",
+      "  <pre>",
+      "~~~ </pre>",
+      ...endmatterExample,
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 0 });
+    expect(extractRoughdraftReviewIndex(markdown).items).toEqual([]);
+  });
+});
+
+describe("paragraph interruption rules for ordered list fences", () => {
+  it("keeps an ordered marker that starts at 2 inside the paragraph", () => {
+    const markdown = [
+      "Intro paragraph.",
+      "2. ~~~text",
+      '   {>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}',
+      "",
+      "---",
+      "comments:",
+      "  c2:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:05:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 2 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c3",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2", "c3"]);
+  });
+});

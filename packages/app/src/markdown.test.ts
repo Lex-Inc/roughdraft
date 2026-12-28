@@ -750,3 +750,87 @@ describe("splitYamlDocumentMetadata closing block tags and list paragraphs", () 
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata unmatched leading rule", () => {
+  it("keeps endmatter outside an unmatched leading frontmatter opener", () => {
+    const input = [
+      "---",
+      "# Doc",
+      "",
+      "Body.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "",
+    ].join("\n");
+
+    const { frontmatter, body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(frontmatter).toBeNull();
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Body.");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata HTML container exits before closing tokens", () => {
+  const endmatterExample = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("scans a dedented comment closing line as a top-level fence opener", () => {
+    const input = ["- Item", "  <!--", "~~~ -->", ...endmatterExample].join(
+      "\n",
+    );
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toBeNull();
+    expect(body).toContain("~~~ -->");
+    expect(body).toContain("comments:");
+  });
+
+  it("scans a dedented raw HTML closing line as a top-level fence opener", () => {
+    const input = ["- Item", "  <pre>", "~~~ </pre>", ...endmatterExample].join(
+      "\n",
+    );
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toBeNull();
+    expect(body).toContain("~~~ </pre>");
+    expect(body).toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata ordered list paragraph interruption", () => {
+  it("does not treat an ordered list starting at 2 as a fence container", () => {
+    const input = [
+      "Intro paragraph.",
+      "2. ~~~text",
+      "   Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});

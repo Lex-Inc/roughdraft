@@ -231,6 +231,16 @@ export function splitYamlFrontmatter(markdown: string): YamlFrontmatterSplit {
     );
 
     if (isYamlFrontmatterDelimiter(line)) {
+      // A leading rule with no closing delimiter must not swallow the YAML
+      // endmatter opener that the writer appends later.
+      if (
+        /^---[ \t]*(?:\r?\n)(?:comments|suggestions):/.test(
+          markdown.slice(lineStart),
+        )
+      ) {
+        lineStart = lineEnd;
+        continue;
+      }
       let bodyStart = lineEnd;
 
       while (bodyStart < markdown.length) {
@@ -356,6 +366,11 @@ function isParagraphBlockLine(line: string): boolean {
   return true;
 }
 
+function isNonInterruptingOrderedMarker(line: string): boolean {
+  const marker = line.match(/^[ \t]*(\d{1,9})[.)](?:[ \t]+|$)/);
+  return Boolean(marker && marker[1] !== "1");
+}
+
 function updateListContext(
   listIndents: number[],
   line: string,
@@ -368,6 +383,11 @@ function updateListContext(
     listIndents.length > 0 &&
     isLazyParagraphContinuation(line, listIndents[listIndents.length - 1]!)
   ) {
+    return;
+  }
+  // An ordered list that does not start at 1 cannot interrupt a paragraph, so
+  // its marker is paragraph text and must not open a list container.
+  if (allowLazyContinuation && isNonInterruptingOrderedMarker(line)) {
     return;
   }
   while (
@@ -445,11 +465,15 @@ function htmlBlockStart(
 function fencePrefixInfo(
   line: string,
   listIndents: number[],
+  allowMarkers = true,
 ): { content: string; containerIndent: number; inContainer: boolean } | null {
-  const match = line.match(/^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/);
+  const match = allowMarkers
+    ? line.match(/^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(.*)$/)
+    : line.match(/^([ \t]*)(.*)$/);
   if (!match) return null;
   const lead = match[1] ?? "";
-  const markers = match[2] ?? "";
+  const markers = allowMarkers ? (match[2] ?? "") : "";
+  const content = allowMarkers ? (match[3] ?? "") : (match[2] ?? "");
   const leadIndent = indentationColumns(lead);
   const activeList =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
@@ -459,20 +483,20 @@ function fencePrefixInfo(
   if (leadIndent - base > 3) return null;
   if (markers.length > 0) {
     return {
-      content: match[3] ?? "",
+      content,
       containerIndent: indentationColumns(lead + markers),
       inContainer: true,
     };
   }
   if (base > 0) {
     return {
-      content: match[3] ?? "",
+      content,
       containerIndent: base,
       inContainer: true,
     };
   }
   return {
-    content: match[3] ?? "",
+    content,
     containerIndent: leadIndent,
     inContainer: false,
   };
@@ -481,8 +505,9 @@ function fencePrefixInfo(
 function matchFenceOpening(
   line: string,
   listIndents: number[] = [],
+  allowMarkers = true,
 ): FenceState | null {
-  const info = fencePrefixInfo(line, listIndents);
+  const info = fencePrefixInfo(line, listIndents, allowMarkers);
   if (!info) return null;
   const opening = info.content.match(/^(`{3,}|~{3,})(.*)$/);
   if (!opening?.[1]) return null;
@@ -552,21 +577,21 @@ function findYamlEndmatterDelimiterMatches(
     if (!fence && !closedFenceLine) {
       let skipLine = false;
       if (inHtmlComment) {
-        if (line.includes("-->")) {
-          inHtmlComment = false;
-          htmlCommentContainerIndent = undefined;
-          // The closing line is still comment content; do not scan it as
-          // Markdown (for example a `~~~ -->` line must not open a fence).
-          skipLine = true;
-        } else if (
+        if (
           htmlCommentContainerIndent !== undefined &&
           line.trim() !== "" &&
           leadingIndentColumns(line) < htmlCommentContainerIndent
         ) {
           // The list container that held the HTML comment ended, so the
-          // comment ends with it even without an explicit `-->`.
+          // comment ends with it and the dedented line is scanned normally.
           inHtmlComment = false;
           htmlCommentContainerIndent = undefined;
+        } else if (line.includes("-->")) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+          // The closing line is still comment content; do not scan it as
+          // Markdown (for example a `~~~ -->` line must not open a fence).
+          skipLine = true;
         }
       }
       if (!skipLine && !inHtmlComment) {
@@ -574,17 +599,17 @@ function findYamlEndmatterDelimiterMatches(
           if (htmlBlock.kind === "blank") {
             if (line.trim() === "") htmlBlock = null;
             skipLine = true;
-          } else if (htmlBlock.end.test(line)) {
-            htmlBlock = null;
-            skipLine = true;
           } else if (
             htmlBlock.containerIndent !== undefined &&
             line.trim() !== "" &&
             leadingIndentColumns(line) < htmlBlock.containerIndent
           ) {
             // The list container that held the raw HTML block ended, so the
-            // block ends with it even without an explicit closing tag.
+            // block ends with it and the dedented line is scanned normally.
             htmlBlock = null;
+          } else if (htmlBlock.end.test(line)) {
+            htmlBlock = null;
+            skipLine = true;
           } else {
             skipLine = true;
           }
@@ -608,7 +633,14 @@ function findYamlEndmatterDelimiterMatches(
               if (started) {
                 htmlBlock = started;
               } else {
-                const opening = matchFenceOpening(line, listIndents);
+                const opening = matchFenceOpening(
+                  line,
+                  listIndents,
+                  !(
+                    wasPreviousLineParagraph &&
+                    isNonInterruptingOrderedMarker(line)
+                  ),
+                );
                 if (opening) {
                   fence = opening;
                 } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
