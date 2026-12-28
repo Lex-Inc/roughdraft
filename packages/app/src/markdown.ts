@@ -295,7 +295,7 @@ const HTML_BLOCK_TAGS =
 
 type HtmlBlockState =
   | { kind: "blank" }
-  | { kind: "until"; end: RegExp; close: string };
+  | { kind: "until"; end: RegExp; close: string; containerIndent?: number };
 
 function isThematicBreak(line: string): boolean {
   if (leadingIndentColumns(line) > 3) return false;
@@ -303,9 +303,45 @@ function isThematicBreak(line: string): boolean {
   return /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(trimmed);
 }
 
-function updateListContext(listIndents: number[], line: string): void {
+function isLazyParagraphContinuation(
+  line: string,
+  activeIndent: number,
+): boolean {
+  if (line.trim() === "") return false;
+  if (leadingIndentColumns(line) >= activeIndent) return false;
+  if (isThematicBreak(line)) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(trimmed)) return false;
+  if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
+  if (/^<!--/.test(trimmed)) return false;
+  if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
+  if (/^>/.test(trimmed)) return false;
+  if (/^---[ \t]*$/.test(trimmed)) return false;
+  if (
+    new RegExp(
+      `^<(?:${HTML_BLOCK_TAGS}|pre|script|style|textarea|details)(?=[\\s>/]|$)`,
+      "i",
+    ).test(trimmed)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function updateListContext(
+  listIndents: number[],
+  line: string,
+  allowLazyContinuation = false,
+): void {
   if (line.trim() === "") return;
   const indent = leadingIndentColumns(line);
+  if (
+    allowLazyContinuation &&
+    listIndents.length > 0 &&
+    isLazyParagraphContinuation(line, listIndents[listIndents.length - 1]!)
+  ) {
+    return;
+  }
   while (
     listIndents.length > 0 &&
     indent < listIndents[listIndents.length - 1]!
@@ -326,20 +362,35 @@ function updateListContext(listIndents: number[], line: string): void {
   if (base !== containerIndent) listIndents.push(containerIndent);
 }
 
-function htmlBlockStart(line: string): HtmlBlockState | "done" | null {
+function htmlBlockStart(
+  line: string,
+  listIndents: number[] = [],
+): HtmlBlockState | "done" | null {
   if (leadingIndentColumns(line) > 3) return null;
   const trimmed = line.replace(/^[ \t]*/, "");
+  const activeList =
+    listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+  const containerIndent =
+    activeList > 0 && leadingIndentColumns(line) >= activeList
+      ? activeList
+      : undefined;
+  const until = (end: RegExp, close: string): HtmlBlockState => ({
+    kind: "until",
+    end,
+    close,
+    ...(containerIndent !== undefined ? { containerIndent } : {}),
+  });
   const raw = trimmed.match(/^<(pre|script|style|textarea)(?=[\s>/]|$)/i);
   if (raw?.[1]) {
     const end = new RegExp(`</${raw[1]}>`, "i");
     return end.test(trimmed.slice(raw[0].length))
       ? "done"
-      : { kind: "until", end, close: `</${raw[1].toLowerCase()}>` };
+      : until(end, `</${raw[1].toLowerCase()}>`);
   }
   if (/^<details(?=[\s>/]|$)/i.test(trimmed)) {
     return /<\/details>/i.test(trimmed.slice(8))
       ? "done"
-      : { kind: "until", end: /<\/details>/i, close: "</details>" };
+      : until(/<\/details>/i, "</details>");
   }
   if (new RegExp(`^<(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)) {
     return { kind: "blank" };
@@ -428,12 +479,15 @@ function findYamlEndmatterDelimiterMatches(
   const listIndents: number[] = [];
   let htmlCommentContainerIndent: number | undefined;
   let lineStart = start;
+  let previousLineBlank = true;
 
   while (lineStart <= text.length) {
     const newline = text.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? text.length : newline;
     const rawLine = text.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const wasPreviousLineBlank = previousLineBlank;
+    previousLineBlank = line.trim() === "";
 
     let closedFenceLine = false;
     if (fence) {
@@ -452,10 +506,14 @@ function findYamlEndmatterDelimiterMatches(
     }
 
     if (!fence && !closedFenceLine) {
+      let skipLine = false;
       if (inHtmlComment) {
         if (line.includes("-->")) {
           inHtmlComment = false;
           htmlCommentContainerIndent = undefined;
+          // The closing line is still comment content; do not scan it as
+          // Markdown (for example a `~~~ -->` line must not open a fence).
+          skipLine = true;
         } else if (
           htmlCommentContainerIndent !== undefined &&
           line.trim() !== "" &&
@@ -467,45 +525,57 @@ function findYamlEndmatterDelimiterMatches(
           htmlCommentContainerIndent = undefined;
         }
       }
-      if (!inHtmlComment) {
+      if (!skipLine && !inHtmlComment) {
         if (htmlBlock) {
           if (htmlBlock.kind === "blank") {
             if (line.trim() === "") htmlBlock = null;
+            skipLine = true;
           } else if (htmlBlock.end.test(line)) {
             htmlBlock = null;
+            skipLine = true;
+          } else if (
+            htmlBlock.containerIndent !== undefined &&
+            line.trim() !== "" &&
+            leadingIndentColumns(line) < htmlBlock.containerIndent
+          ) {
+            // The list container that held the raw HTML block ended, so the
+            // block ends with it even without an explicit closing tag.
+            htmlBlock = null;
+          } else {
+            skipLine = true;
           }
-        } else if (
-          leadingIndentColumns(line) <= 3 &&
-          /^[ \t]*<!--/.test(line)
-        ) {
-          if (!line.includes("-->")) {
-            inHtmlComment = true;
-            const indent = leadingIndentColumns(line);
-            while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
-              listIndents.pop();
+        }
+        if (!skipLine && !htmlBlock) {
+          if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
+            if (!line.includes("-->")) {
+              inHtmlComment = true;
+              const indent = leadingIndentColumns(line);
+              while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+                listIndents.pop();
+              }
+              const active = listIndents[listIndents.length - 1] ?? 0;
+              htmlCommentContainerIndent =
+                active > 0 && indent >= active ? active : undefined;
             }
-            const active = listIndents[listIndents.length - 1] ?? 0;
-            htmlCommentContainerIndent =
-              active > 0 && indent >= active ? active : undefined;
-          }
-        } else {
-          updateListContext(listIndents, line);
-          const started = htmlBlockStart(line);
-          if (started !== "done") {
-            if (started) {
-              htmlBlock = started;
-            } else {
-              const opening = matchFenceOpening(line, listIndents);
-              if (opening) {
-                fence = opening;
-              } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
-                const contentLength = rawLine.endsWith("\r")
-                  ? rawLine.length - 1
-                  : rawLine.length;
-                matches.push({
-                  index: lineStart - 1,
-                  length: contentLength + 1,
-                });
+          } else {
+            updateListContext(listIndents, line, !wasPreviousLineBlank);
+            const started = htmlBlockStart(line, listIndents);
+            if (started !== "done") {
+              if (started) {
+                htmlBlock = started;
+              } else {
+                const opening = matchFenceOpening(line, listIndents);
+                if (opening) {
+                  fence = opening;
+                } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
+                  const contentLength = rawLine.endsWith("\r")
+                    ? rawLine.length - 1
+                    : rawLine.length;
+                  matches.push({
+                    index: lineStart - 1,
+                    length: contentLength + 1,
+                  });
+                }
               }
             }
           }

@@ -571,3 +571,80 @@ describe("splitYamlDocumentMetadata after a thematic break", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata comment and lazy list continuations", () => {
+  it("skips the HTML-comment closing line before matching fences", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "<!--",
+      "~~~ -->",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("~~~ -->");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ends raw HTML state when its list container ends", () => {
+    const input = [
+      "- Item",
+      "  <pre>",
+      "  example inside pre",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("preserves list context across lazy paragraph continuations", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "- Item",
+      "continued",
+      "  ~~~text",
+      "  example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+});

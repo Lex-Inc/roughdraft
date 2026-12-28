@@ -1390,3 +1390,81 @@ describe("YAML endmatter appended after an open HTML context", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("YAML endmatter after list-container comment, raw HTML and lazy continuations", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+  const endmatterWithBody = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  function expectSingleMergedBlock(markdown: string) {
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  }
+
+  it("skips the HTML-comment closing line before matching fences", () => {
+    const markdown = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "<!--",
+      "~~~ -->",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expectSingleMergedBlock(markdown);
+  });
+
+  it("ends raw HTML state when its list container ends", () => {
+    const markdown = [
+      "- Item",
+      "  <pre>",
+      "  example inside pre",
+      "",
+      "Unindented paragraph.",
+      "",
+      ...endmatterWithBody,
+    ].join("\n");
+    expectSingleMergedBlock(markdown);
+  });
+
+  it("preserves list context across lazy paragraph continuations", () => {
+    const markdown = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "- Item",
+      "continued",
+      "  ~~~text",
+      "  example line",
+      "",
+      "Unindented paragraph.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expectSingleMergedBlock(markdown);
+  });
+});
