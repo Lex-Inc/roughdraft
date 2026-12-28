@@ -350,15 +350,16 @@ function updateListContext(
   }
   // A thematic break (`- - -`, `* * *`) is not a list marker.
   if (isThematicBreak(line)) return;
-  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)/);
+  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/);
   if (!marker) return;
   const leadIndent = indentationColumns(marker[1] ?? "");
   const base =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   if (leadIndent - base > 3) return;
-  const containerIndent = indentationColumns(
-    (marker[1] ?? "") + (marker[2] ?? ""),
-  );
+  const markerText = marker[2] ?? "";
+  const containerIndent =
+    indentationColumns((marker[1] ?? "") + markerText) +
+    (/[ \t]$/.test(markerText) ? 0 : 1);
   if (base !== containerIndent) listIndents.push(containerIndent);
 }
 

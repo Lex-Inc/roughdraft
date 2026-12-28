@@ -1468,3 +1468,102 @@ describe("YAML endmatter after list-container comment, raw HTML and lazy continu
     expectSingleMergedBlock(markdown);
   });
 });
+
+describe("scalar review sections", () => {
+  it("rejects a scalar comments section instead of rewriting it", () => {
+    const markdown = [
+      'Please revisit {==this sentence==}{>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}.',
+      "",
+      "---",
+      "comments: Keep this instruction.",
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).toContain("comments: Keep this instruction.");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("review scans after HTML comments", () => {
+  it("indexes and replies to an inline comment after a fence-like comment line", () => {
+    const markdown = [
+      "<!--",
+      "~~~text",
+      "~~~ -->",
+      'Please revisit {==this sentence==}{>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}.',
+      "",
+      "---",
+      "comments:",
+      "  c2:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 2 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c3",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2", "c3"]);
+  });
+});
+
+describe("marker-only list items", () => {
+  it("keeps endmatter after a fence in a marker-only list item", () => {
+    const markdown = [
+      "-",
+      "  ~~~text",
+      "  example line",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});

@@ -299,6 +299,9 @@ export function validateRoughdraftMarkdown(
   let fence: FenceState | null = null;
   const listIndents: number[] = [];
   let previousLineBlank = true;
+  let inHtmlComment = false;
+  let htmlBlock: HtmlBlockState | null = null;
+  let htmlCommentContainerIndent: number | undefined;
 
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
@@ -317,14 +320,75 @@ export function validateRoughdraftMarkdown(
           continue;
         }
       }
-      const listBase = updateListContext(
-        listIndents,
-        line,
-        !wasPreviousLineBlank,
-      );
-      const opening = matchFenceOpening(line, listIndents, listBase);
-      if (opening) {
-        fence = opening;
+      let skipLine = false;
+      if (inHtmlComment) {
+        if (line.includes("-->")) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+          skipLine = true;
+        } else if (
+          htmlCommentContainerIndent !== undefined &&
+          line.trim() !== "" &&
+          leadingIndentColumns(line) < htmlCommentContainerIndent
+        ) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+        }
+      }
+      if (!skipLine && !inHtmlComment) {
+        if (htmlBlock) {
+          if (htmlBlock.kind === "blank") {
+            if (line.trim() === "") htmlBlock = null;
+            skipLine = true;
+          } else if (htmlBlock.end.test(line)) {
+            htmlBlock = null;
+            skipLine = true;
+          } else if (
+            htmlBlock.containerIndent !== undefined &&
+            line.trim() !== "" &&
+            leadingIndentColumns(line) < htmlBlock.containerIndent
+          ) {
+            htmlBlock = null;
+          } else {
+            skipLine = true;
+          }
+        }
+        if (!skipLine && !htmlBlock) {
+          if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
+            if (!line.includes("-->")) {
+              inHtmlComment = true;
+              const indent = leadingIndentColumns(line);
+              while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+                listIndents.pop();
+              }
+              const active = listIndents[listIndents.length - 1] ?? 0;
+              htmlCommentContainerIndent =
+                active > 0 && indent >= active ? active : undefined;
+            }
+            skipLine = true;
+          } else {
+            const listBase = updateListContext(
+              listIndents,
+              line,
+              !wasPreviousLineBlank,
+            );
+            const started = htmlBlockStart(line, listIndents);
+            if (started === "done") {
+              skipLine = true;
+            } else if (started) {
+              htmlBlock = started;
+              skipLine = true;
+            } else {
+              const opening = matchFenceOpening(line, listIndents, listBase);
+              if (opening) {
+                fence = opening;
+                skipLine = true;
+              }
+            }
+          }
+        }
+      }
+      if (skipLine) {
         offset = nextLineOffset(markdown, offset);
         continue;
       }
@@ -530,6 +594,9 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
   let fence: FenceState | null = null;
   const listIndents: number[] = [];
   let previousLineBlank = true;
+  let inHtmlComment = false;
+  let htmlBlock: HtmlBlockState | null = null;
+  let htmlCommentContainerIndent: number | undefined;
 
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
@@ -548,14 +615,75 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
           continue;
         }
       }
-      const listBase = updateListContext(
-        listIndents,
-        line,
-        !wasPreviousLineBlank,
-      );
-      const opening = matchFenceOpening(line, listIndents, listBase);
-      if (opening) {
-        fence = opening;
+      let skipLine = false;
+      if (inHtmlComment) {
+        if (line.includes("-->")) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+          skipLine = true;
+        } else if (
+          htmlCommentContainerIndent !== undefined &&
+          line.trim() !== "" &&
+          leadingIndentColumns(line) < htmlCommentContainerIndent
+        ) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+        }
+      }
+      if (!skipLine && !inHtmlComment) {
+        if (htmlBlock) {
+          if (htmlBlock.kind === "blank") {
+            if (line.trim() === "") htmlBlock = null;
+            skipLine = true;
+          } else if (htmlBlock.end.test(line)) {
+            htmlBlock = null;
+            skipLine = true;
+          } else if (
+            htmlBlock.containerIndent !== undefined &&
+            line.trim() !== "" &&
+            leadingIndentColumns(line) < htmlBlock.containerIndent
+          ) {
+            htmlBlock = null;
+          } else {
+            skipLine = true;
+          }
+        }
+        if (!skipLine && !htmlBlock) {
+          if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
+            if (!line.includes("-->")) {
+              inHtmlComment = true;
+              const indent = leadingIndentColumns(line);
+              while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+                listIndents.pop();
+              }
+              const active = listIndents[listIndents.length - 1] ?? 0;
+              htmlCommentContainerIndent =
+                active > 0 && indent >= active ? active : undefined;
+            }
+            skipLine = true;
+          } else {
+            const listBase = updateListContext(
+              listIndents,
+              line,
+              !wasPreviousLineBlank,
+            );
+            const started = htmlBlockStart(line, listIndents);
+            if (started === "done") {
+              skipLine = true;
+            } else if (started) {
+              htmlBlock = started;
+              skipLine = true;
+            } else {
+              const opening = matchFenceOpening(line, listIndents, listBase);
+              if (opening) {
+                fence = opening;
+                skipLine = true;
+              }
+            }
+          }
+        }
+      }
+      if (skipLine) {
         offset = nextLineOffset(markdown, offset);
         continue;
       }
@@ -1155,7 +1283,8 @@ function parseRoughdraftEndmatter(markdown: string): RoughdraftEndmatter {
   }
 
   if (!isPlainObject(parsed)) return empty;
-  const hasRoughdraftKeys = "comments" in parsed || "suggestions" in parsed;
+  const hasRoughdraftKeys =
+    isPlainObject(parsed.comments) || isPlainObject(parsed.suggestions);
   if (!hasRoughdraftKeys) return empty;
   if (
     !markdown.slice(0, match.offset).includes("{#") &&
@@ -1276,7 +1405,7 @@ function updateListContext(
   if (isThematicBreak(line)) {
     return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
-  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)/);
+  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/);
   if (!marker) {
     return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
@@ -1284,9 +1413,10 @@ function updateListContext(
   const base =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   if (leadIndent - base > 3) return base;
-  const containerIndent = indentationColumns(
-    (marker[1] ?? "") + (marker[2] ?? ""),
-  );
+  const markerText = marker[2] ?? "";
+  const containerIndent =
+    indentationColumns((marker[1] ?? "") + markerText) +
+    (/[ \t]$/.test(markerText) ? 0 : 1);
   if (base !== containerIndent) listIndents.push(containerIndent);
   // A marker line opens its own container. Its prefix belongs to the enclosing
   // list indent that was active before this push.

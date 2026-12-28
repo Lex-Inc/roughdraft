@@ -648,3 +648,29 @@ describe("splitYamlDocumentMetadata comment and lazy list continuations", () => 
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata marker-only list items", () => {
+  it("keeps endmatter after a fence in a marker-only list item", () => {
+    const input = [
+      "-",
+      "  ~~~text",
+      "  example line",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+});
