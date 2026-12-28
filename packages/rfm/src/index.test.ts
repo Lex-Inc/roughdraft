@@ -1469,6 +1469,113 @@ describe("YAML endmatter after list-container comment, raw HTML and lazy continu
   });
 });
 
+describe("YAML endmatter after a closing block tag", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("treats a closing block tag as a blank-terminated HTML block", () => {
+    const markdown = [
+      "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      "</div>",
+      "~~~text",
+      "",
+      ...endmatter,
+    ].join("\n");
+
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("lazy list continuation after non-paragraph blocks", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("ends the list after a heading item when an unindented paragraph follows", () => {
+    const markdown = [
+      "- # Heading",
+      "Unindented paragraph.",
+      "  ~~~text",
+      "unindented content",
+      "  ~~~",
+      "  Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      message: "Reply text.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated).toContain("Reply text.");
+  });
+});
+
+describe("stacked list marker containers", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("indexes an item after a fence in a stacked list prefix", () => {
+    const markdown = [
+      "- - Child",
+      "    ~~~text",
+      "    fence content",
+      "  Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      message: "Reply text.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated).toContain("Reply text.");
+  });
+});
+
 describe("scalar review sections", () => {
   it("rejects a scalar comments section instead of rewriting it", () => {
     const markdown = [

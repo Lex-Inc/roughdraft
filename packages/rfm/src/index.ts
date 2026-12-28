@@ -298,7 +298,7 @@ export function validateRoughdraftMarkdown(
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
   const listIndents: number[] = [];
-  let previousLineBlank = true;
+  let previousLineParagraph = false;
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   let htmlCommentContainerIndent: number | undefined;
@@ -306,8 +306,8 @@ export function validateRoughdraftMarkdown(
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
       const line = lineAt(markdown, offset);
-      const wasPreviousLineBlank = previousLineBlank;
-      previousLineBlank = line.trim() === "";
+      const wasPreviousLineParagraph = previousLineParagraph;
+      previousLineParagraph = isParagraphBlockLine(line);
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -370,7 +370,7 @@ export function validateRoughdraftMarkdown(
             const listBase = updateListContext(
               listIndents,
               line,
-              !wasPreviousLineBlank,
+              wasPreviousLineParagraph,
             );
             const started = htmlBlockStart(line, listIndents);
             if (started === "done") {
@@ -593,7 +593,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
   const scanEndOffset = endmatter.offset ?? markdown.length;
   let fence: FenceState | null = null;
   const listIndents: number[] = [];
-  let previousLineBlank = true;
+  let previousLineParagraph = false;
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   let htmlCommentContainerIndent: number | undefined;
@@ -601,8 +601,8 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
   while (offset < scanEndOffset) {
     if (isLineStart(markdown, offset)) {
       const line = lineAt(markdown, offset);
-      const wasPreviousLineBlank = previousLineBlank;
-      previousLineBlank = line.trim() === "";
+      const wasPreviousLineParagraph = previousLineParagraph;
+      previousLineParagraph = isParagraphBlockLine(line);
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -665,7 +665,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
             const listBase = updateListContext(
               listIndents,
               line,
-              !wasPreviousLineBlank,
+              wasPreviousLineParagraph,
             );
             const started = htmlBlockStart(line, listIndents);
             if (started === "done") {
@@ -1369,7 +1369,35 @@ function isLazyParagraphContinuation(
   if (/^---[ \t]*$/.test(trimmed)) return false;
   if (
     new RegExp(
-      `^<(?:${HTML_BLOCK_TAGS}|pre|script|style|textarea|details)(?=[\\s>/]|$)`,
+      `^</?(?:${HTML_BLOCK_TAGS}|pre|script|style|textarea|details)(?=[\\s>/]|$)`,
+      "i",
+    ).test(trimmed)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isParagraphBlockLine(line: string): boolean {
+  if (line.trim() === "") return false;
+  if (isThematicBreak(line)) return false;
+  let rest = line;
+  for (;;) {
+    const marker = rest.match(/^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
+    if (!marker) break;
+    rest = rest.slice(marker[0].length);
+    if (rest === "") return false;
+  }
+  const trimmed = rest.replace(/^[ \t]*/, "");
+  if (trimmed === "") return false;
+  if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
+  if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
+  if (/^<!--/.test(trimmed)) return false;
+  if (/^>/.test(trimmed)) return false;
+  if (/^---[ \t]*$/.test(trimmed)) return false;
+  if (
+    new RegExp(
+      `^</?(?:${HTML_BLOCK_TAGS}|pre|script|style|textarea|details)(?=[\\s>/]|$)`,
       "i",
     ).test(trimmed)
   ) {
@@ -1405,19 +1433,32 @@ function updateListContext(
   if (isThematicBreak(line)) {
     return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
-  const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/);
+  const marker = line.match(
+    /^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))+)/,
+  );
   if (!marker) {
     return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
-  const leadIndent = indentationColumns(marker[1] ?? "");
+  const lead = marker[1] ?? "";
+  const markersText = marker[2] ?? "";
+  const leadIndent = indentationColumns(lead);
   const base =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   if (leadIndent - base > 3) return base;
-  const markerText = marker[2] ?? "";
-  const containerIndent =
-    indentationColumns((marker[1] ?? "") + markerText) +
-    (/[ \t]$/.test(markerText) ? 0 : 1);
-  if (base !== containerIndent) listIndents.push(containerIndent);
+  // A stacked prefix (`- - item`) opens one container per marker; record each
+  // one so continuation fences inherit the innermost content column.
+  let prefix = lead;
+  let activeBase = base;
+  const chunks = markersText.match(/(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/g);
+  for (const chunk of chunks ?? []) {
+    prefix += chunk;
+    const containerIndent =
+      indentationColumns(prefix) + (/[ \t]$/.test(chunk) ? 0 : 1);
+    if (activeBase !== containerIndent) {
+      listIndents.push(containerIndent);
+      activeBase = containerIndent;
+    }
+  }
   // A marker line opens its own container. Its prefix belongs to the enclosing
   // list indent that was active before this push.
   return base;
@@ -1453,7 +1494,9 @@ function htmlBlockStart(
       ? "done"
       : until(/<\/details>/i, "</details>");
   }
-  if (new RegExp(`^<(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)) {
+  if (
+    new RegExp(`^</?(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)
+  ) {
     return { kind: "blank" };
   }
   return null;
@@ -1548,15 +1591,15 @@ function findYamlEndmatterDelimiterMatches(
   const listIndents: number[] = [];
   let htmlCommentContainerIndent: number | undefined;
   let lineStart = start;
-  let previousLineBlank = true;
+  let previousLineParagraph = false;
 
   while (lineStart <= text.length) {
     const newline = text.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? text.length : newline;
     const rawLine = text.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    const wasPreviousLineBlank = previousLineBlank;
-    previousLineBlank = line.trim() === "";
+    const wasPreviousLineParagraph = previousLineParagraph;
+    previousLineParagraph = isParagraphBlockLine(line);
 
     let closedFenceLine = false;
     if (fence) {
@@ -1630,7 +1673,7 @@ function findYamlEndmatterDelimiterMatches(
             const listBase = updateListContext(
               listIndents,
               line,
-              !wasPreviousLineBlank,
+              wasPreviousLineParagraph,
             );
             const started = htmlBlockStart(line, listIndents);
             if (started !== "done") {

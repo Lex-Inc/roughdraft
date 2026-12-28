@@ -674,3 +674,79 @@ describe("splitYamlDocumentMetadata marker-only list items", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata closing block tags and list paragraphs", () => {
+  it("treats a closing block tag as a blank-terminated HTML block", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "</div>",
+      "~~~text",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ends the list after a heading item when an unindented paragraph follows", () => {
+    const input = [
+      "- # Heading",
+      "Unindented paragraph.",
+      "  ~~~text",
+      "unindented content",
+      "  ~~~",
+      "  Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("  Intro {==target==}");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("tracks every container in a stacked list prefix", () => {
+    const input = [
+      "- - Child",
+      "    ~~~text",
+      "    fence content",
+      "  Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("  Intro {==target==}");
+    expect(body).not.toContain("comments:");
+  });
+});
