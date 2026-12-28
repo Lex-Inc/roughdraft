@@ -1171,3 +1171,73 @@ describe("YAML endmatter after a raw HTML block containing a fence line", () => 
     ).toEqual(["c1"]);
   });
 });
+
+describe("YAML endmatter appended after an EOF-terminated fence", () => {
+  const markdown = ["# Doc", "", "```text", "example line"].join("\n");
+
+  it("closes the open fence before appending new endmatter", () => {
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(first).toContain("```text\nexample line\n```\n\n---\n");
+    const validation = validateRoughdraftMarkdown(first);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(first).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+
+    const second = appendRoughdraftDocumentComment(first, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+
+    expect(second.match(/^```$/gm)).toHaveLength(1);
+    expect(second.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(second).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("review comments after a nested list-container fence", () => {
+  const markdown = [
+    "- First",
+    "  - Second",
+    "    - ~~~text",
+    "      example line",
+    "      ~~~",
+    '      Please revisit {==this sentence==}{>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}.',
+    "",
+  ].join("\n");
+
+  it("closes the nested fence and indexes the following comment", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("appends a reply to the comment after the nested fence", () => {
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+
+    expect(updated).toContain(
+      '{>>Added a source.<<}{id="c2" by="user" at="2026-04-28T12:06:00.000Z" re="c1"}',
+    );
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
