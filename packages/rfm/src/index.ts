@@ -371,6 +371,11 @@ export function validateRoughdraftMarkdown(
             }
             skipLine = true;
           } else {
+            const orderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const listBase = updateListContext(
               listIndents,
               line,
@@ -387,10 +392,7 @@ export function validateRoughdraftMarkdown(
                 line,
                 listIndents,
                 listBase,
-                !(
-                  wasPreviousLineParagraph &&
-                  isNonInterruptingOrderedMarker(line)
-                ),
+                !orderedInterrupt,
               );
               if (opening) {
                 fence = opening;
@@ -678,6 +680,11 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
             }
             skipLine = true;
           } else {
+            const orderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const listBase = updateListContext(
               listIndents,
               line,
@@ -694,10 +701,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
                 line,
                 listIndents,
                 listBase,
-                !(
-                  wasPreviousLineParagraph &&
-                  isNonInterruptingOrderedMarker(line)
-                ),
+                !orderedInterrupt,
               );
               if (opening) {
                 fence = opening;
@@ -1347,6 +1351,15 @@ function looksLikeReviewEndmatterYaml(yaml: string): boolean {
   return /^(?:comments|suggestions):[ \t]*(?:\r?\n|$)/m.test(yaml);
 }
 
+function isReviewEndmatterOpener(markdown: string, lineStart: number): boolean {
+  // The writer appends `---` followed by a `comments:`/`suggestions:` mapping.
+  // Body text such as `comments: intro.` has a scalar value, so a real
+  // frontmatter closer must not be skipped.
+  return /^---[ \t]*(?:\r?\n)(?:comments|suggestions):[ \t]*(?:\r?\n)[ \t]+\S/.test(
+    markdown.slice(lineStart),
+  );
+}
+
 /**
  * Find `---` line delimiters outside fenced code blocks. A fence that is never
  * closed runs to EOF, so a YAML example in it is not mistaken for endmatter.
@@ -1435,6 +1448,12 @@ function isNonInterruptingOrderedMarker(line: string): boolean {
   return Boolean(marker && marker[1] !== "1");
 }
 
+function isSetextUnderline(line: string): boolean {
+  if (leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  return /^-+[ \t]*$/.test(trimmed);
+}
+
 function updateListContext(
   listIndents: number[],
   line: string,
@@ -1451,9 +1470,20 @@ function updateListContext(
   ) {
     return activeIndent;
   }
-  // An ordered list that does not start at 1 cannot interrupt a paragraph, so
-  // its marker is paragraph text and must not open a list container.
-  if (allowLazyContinuation && isNonInterruptingOrderedMarker(line)) {
+  // A setext underline (`Heading` then `-`) is paragraph text, not an empty
+  // list item; it must not open a container for following fences.
+  if (allowLazyContinuation && isSetextUnderline(line)) {
+    return activeIndent;
+  }
+  // An ordered list that does not start at 1 cannot interrupt a paragraph in
+  // the same container, so its marker is paragraph text and must not open a
+  // list container. A dedented marker closes its container instead, and a
+  // marker that continues an existing list is a valid sibling item.
+  if (
+    allowLazyContinuation &&
+    isNonInterruptingOrderedMarker(line) &&
+    indent >= activeIndent
+  ) {
     return activeIndent;
   }
   while (
@@ -1485,9 +1515,18 @@ function updateListContext(
   let activeBase = base;
   const chunks = markersText.match(/(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/g);
   for (const chunk of chunks ?? []) {
-    prefix += chunk;
+    const markerText = /^(?:[-+*]|\d{1,9}[.)])/.exec(chunk)?.[0] ?? chunk;
+    const padding = chunk.slice(markerText.length);
+    const markerStart = indentationColumns(prefix);
+    const paddingColumns = indentationColumns(padding);
+    // CommonMark: five or more spaces after a marker (or an empty marker
+    // line) put the content at marker width + 1; the extra spaces belong to
+    // the content, not to the list container indent.
     const containerIndent =
-      indentationColumns(prefix) + (/[ \t]$/.test(chunk) ? 0 : 1);
+      paddingColumns === 0 || paddingColumns > 4
+        ? markerStart + markerText.length + 1
+        : markerStart + markerText.length + paddingColumns;
+    prefix += chunk;
     if (activeBase !== containerIndent) {
       listIndents.push(containerIndent);
       activeBase = containerIndent;
@@ -1709,6 +1748,11 @@ function findYamlEndmatterDelimiterMatches(
                 active > 0 && indent >= active ? active : undefined;
             }
           } else {
+            const orderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const listBase = updateListContext(
               listIndents,
               line,
@@ -1723,10 +1767,7 @@ function findYamlEndmatterDelimiterMatches(
                   line,
                   listIndents,
                   listBase,
-                  !(
-                    wasPreviousLineParagraph &&
-                    isNonInterruptingOrderedMarker(line)
-                  ),
+                  !orderedInterrupt,
                 );
                 if (opening) {
                   fence = opening;
@@ -1780,11 +1821,7 @@ function findYamlFrontmatterBodyStart(markdown: string): number {
     if (isYamlFrontmatterDelimiter(line)) {
       // A leading rule with no closing delimiter must not swallow the YAML
       // endmatter opener that the writer appends later.
-      if (
-        /^---[ \t]*(?:\r?\n)(?:comments|suggestions):/.test(
-          markdown.slice(lineStart),
-        )
-      ) {
+      if (isReviewEndmatterOpener(markdown, lineStart)) {
         lineStart = lineEnd;
         continue;
       }

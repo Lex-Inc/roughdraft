@@ -834,3 +834,112 @@ describe("splitYamlDocumentMetadata ordered list paragraph interruption", () => 
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata comments-prefixed body text", () => {
+  it("keeps a real frontmatter closer before comments-prefixed body text", () => {
+    const input = [
+      "---",
+      "title: Notes",
+      "---",
+      "comments: intro.",
+      "",
+      "Body paragraph.",
+      "",
+      "---",
+      "",
+      "More body.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { frontmatter, body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(frontmatter).toBe("---\ntitle: Notes\n---\n");
+    expect(body).toContain("comments: intro.");
+    expect(body).toContain("Body paragraph.");
+    expect(endmatter).toContain("c1:");
+  });
+});
+
+describe("splitYamlDocumentMetadata setext underline before a two-space fence", () => {
+  it("does not treat a setext underline as an empty list item", () => {
+    const input = [
+      "Heading",
+      "-",
+      "",
+      "  ~~~text",
+      "unindented content",
+      "  ~~~",
+      "",
+      "After fence.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("Heading");
+    expect(body).toContain("  ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata excessive padding after a list marker", () => {
+  it("normalizes the marker padding so the container fence ends", () => {
+    const input = [
+      "-     indented code",
+      "  ~~~text",
+      "example line",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("-     indented code");
+    expect(body).toContain("Unindented paragraph.");
+    expect(body).not.toContain("comments:");
+  });
+});
+
+describe("splitYamlDocumentMetadata ordered list sibling fences", () => {
+  it("recognizes a non-1 sibling item fence in an existing list", () => {
+    const input = [
+      "- Parent",
+      "  1. First",
+      "  2. ~~~text",
+      "     example",
+      "     ~~~",
+      "",
+      "After fence.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});

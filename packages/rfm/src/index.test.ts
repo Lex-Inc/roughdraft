@@ -1777,3 +1777,159 @@ describe("paragraph interruption rules for ordered list fences", () => {
     ).toEqual(["c1", "c2", "c3"]);
   });
 });
+
+describe("YAML endmatter when frontmatter is followed by comments-prefixed text", () => {
+  it("preserves the frontmatter closer and indexes later review items", () => {
+    const markdown = [
+      "---",
+      "title: Notes",
+      "---",
+      "comments: intro.",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "",
+      "More body.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated).toContain("comments: intro.");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("YAML endmatter after a setext underline before a two-space fence", () => {
+  it("does not treat the setext underline as an empty list item", () => {
+    const markdown = [
+      "Heading",
+      "-",
+      "",
+      "  ~~~text",
+      "unindented content",
+      "  ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("YAML endmatter after excessive padding after a list marker", () => {
+  it("normalizes the marker padding to a two-column content indent", () => {
+    const markdown = [
+      "-     indented code",
+      "  ~~~text",
+      "example line",
+      "Unindented paragraph.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("ordered list sibling fences in an existing list", () => {
+  it("allows a non-1 sibling marker and indexes the comment after its fence", () => {
+    const markdown = [
+      "- Parent",
+      "  1. First",
+      "  2. ~~~text",
+      "     example",
+      "     ~~~",
+      "     Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
