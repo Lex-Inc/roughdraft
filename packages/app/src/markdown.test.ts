@@ -517,3 +517,31 @@ describe("splitYamlDocumentMetadata code examples and raw HTML blocks", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata after a thematic break", () => {
+  it("keeps endmatter after a thematic break and an indented fence", () => {
+    const input = [
+      "Intro {==target==}{>>Why?<<}{#c1}.",
+      "",
+      "- - -",
+      "",
+      "  ~~~text",
+      "unindented content",
+      "  ~~~",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-12-27T10:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("- - -");
+    expect(body).not.toContain("comments:");
+  });
+});

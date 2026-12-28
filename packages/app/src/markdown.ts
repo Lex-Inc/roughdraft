@@ -293,7 +293,15 @@ function leadingIndentColumns(line: string): number {
 const HTML_BLOCK_TAGS =
   "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 
-type HtmlBlockState = { kind: "blank" } | { kind: "until"; end: RegExp };
+type HtmlBlockState =
+  | { kind: "blank" }
+  | { kind: "until"; end: RegExp; close: string };
+
+function isThematicBreak(line: string): boolean {
+  if (leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  return /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(trimmed);
+}
 
 function updateListContext(listIndents: number[], line: string): void {
   if (line.trim() === "") return;
@@ -304,6 +312,8 @@ function updateListContext(listIndents: number[], line: string): void {
   ) {
     listIndents.pop();
   }
+  // A thematic break (`- - -`, `* * *`) is not a list marker.
+  if (isThematicBreak(line)) return;
   const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)/);
   if (!marker) return;
   const leadIndent = indentationColumns(marker[1] ?? "");
@@ -324,12 +334,12 @@ function htmlBlockStart(line: string): HtmlBlockState | "done" | null {
     const end = new RegExp(`</${raw[1]}>`, "i");
     return end.test(trimmed.slice(raw[0].length))
       ? "done"
-      : { kind: "until", end };
+      : { kind: "until", end, close: `</${raw[1].toLowerCase()}>` };
   }
   if (/^<details(?=[\s>/]|$)/i.test(trimmed)) {
     return /<\/details>/i.test(trimmed.slice(8))
       ? "done"
-      : { kind: "until", end: /<\/details>/i };
+      : { kind: "until", end: /<\/details>/i, close: "</details>" };
   }
   if (new RegExp(`^<(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)) {
     return { kind: "blank" };

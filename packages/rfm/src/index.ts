@@ -1200,7 +1200,15 @@ function leadingIndentColumns(line: string): number {
 const HTML_BLOCK_TAGS =
   "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 
-type HtmlBlockState = { kind: "blank" } | { kind: "until"; end: RegExp };
+type HtmlBlockState =
+  | { kind: "blank" }
+  | { kind: "until"; end: RegExp; close: string };
+
+function isThematicBreak(line: string): boolean {
+  if (leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  return /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(trimmed);
+}
 
 function updateListContext(listIndents: number[], line: string): number {
   const activeIndent =
@@ -1212,6 +1220,11 @@ function updateListContext(listIndents: number[], line: string): number {
     indent < listIndents[listIndents.length - 1]!
   ) {
     listIndents.pop();
+  }
+  // A thematic break (`- - -`, `* * *`) is not a list marker; it must not
+  // open a list container for fences that follow.
+  if (isThematicBreak(line)) {
+    return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
   const marker = line.match(/^([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)/);
   if (!marker) {
@@ -1238,12 +1251,12 @@ function htmlBlockStart(line: string): HtmlBlockState | "done" | null {
     const end = new RegExp(`</${raw[1]}>`, "i");
     return end.test(trimmed.slice(raw[0].length))
       ? "done"
-      : { kind: "until", end };
+      : { kind: "until", end, close: `</${raw[1].toLowerCase()}>` };
   }
   if (/^<details(?=[\s>/]|$)/i.test(trimmed)) {
     return /<\/details>/i.test(trimmed.slice(8))
       ? "done"
-      : { kind: "until", end: /<\/details>/i };
+      : { kind: "until", end: /<\/details>/i, close: "</details>" };
   }
   if (new RegExp(`^<(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)) {
     return { kind: "blank" };
@@ -1330,6 +1343,8 @@ function findYamlEndmatterDelimiterMatches(
 ): {
   matches: Array<{ index: number; length: number }>;
   openFence: FenceState | null;
+  openHtmlComment: boolean;
+  openHtmlBlock: HtmlBlockState | null;
 } {
   const matches: Array<{ index: number; length: number }> = [];
   let fence: FenceState | null = null;
@@ -1399,7 +1414,12 @@ function findYamlEndmatterDelimiterMatches(
     lineStart = newline + 1;
   }
 
-  return { matches, openFence: fence };
+  return {
+    matches,
+    openFence: fence,
+    openHtmlComment: inHtmlComment,
+    openHtmlBlock: htmlBlock,
+  };
 }
 
 function isYamlFrontmatterDelimiter(line: string): boolean {
@@ -1574,17 +1594,19 @@ function writeRoughdraftEndmatter(
     delete data.suggestions;
   }
 
-  let closingFence = "";
-  const { openFence } = findYamlEndmatterDelimiterMatches(
-    body,
-    findYamlFrontmatterBodyStart(body),
-  );
+  let closing = "";
+  const { openFence, openHtmlComment, openHtmlBlock } =
+    findYamlEndmatterDelimiterMatches(body, findYamlFrontmatterBodyStart(body));
   if (openFence) {
     const indent = " ".repeat(openFence.containerIndent ?? 0);
-    closingFence = `${indent}${openFence.marker.repeat(openFence.length)}\n`;
+    closing = `${indent}${openFence.marker.repeat(openFence.length)}\n`;
+  } else if (openHtmlComment) {
+    closing = "-->\n";
+  } else if (openHtmlBlock?.kind === "until") {
+    closing = `${openHtmlBlock.close}\n`;
   }
 
-  return `${body}${closingFence}\n---\n${stringifyYaml(data)}`;
+  return `${body}${closing}\n---\n${stringifyYaml(data)}`;
 }
 
 function isEndmatterBackedItem(markdown: string, item: RfmReviewItem): boolean {

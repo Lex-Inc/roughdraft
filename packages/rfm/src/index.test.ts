@@ -1241,3 +1241,120 @@ describe("review comments after a nested list-container fence", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("YAML endmatter after a thematic break before an indented fence", () => {
+  const markdown = [
+    "Please revisit {==this sentence==}{>>Needs a source.<<}{#c1}.",
+    "",
+    "- - -",
+    "",
+    "  ~~~text",
+    "unindented content",
+    "  ~~~",
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ].join("\n");
+
+  it("does not treat a thematic break as a list marker", () => {
+    const result = validateRoughdraftMarkdown(markdown);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+
+  it("merges a second document comment without reusing c1", () => {
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("c1:");
+    expect(updated).toContain("c2:");
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("YAML endmatter appended after an open HTML context", () => {
+  it("closes an EOF-terminated HTML comment before appending new endmatter", () => {
+    const markdown = ["# Doc", "", "<!--", "unfinished comment"].join("\n");
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(first).toContain("<!--\nunfinished comment\n-->\n\n---\n");
+    const validation = validateRoughdraftMarkdown(first);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1, suggestions: 0 });
+    expect(
+      extractRoughdraftReviewIndex(first).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+
+    const second = appendRoughdraftDocumentComment(first, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+
+    expect(second.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(second).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  it("closes an EOF-terminated raw HTML block before appending new endmatter", () => {
+    const markdown = ["# Doc", "", "<pre>", "unfinished block"].join("\n");
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(first).toContain("<pre>\nunfinished block\n</pre>\n\n---\n");
+    expect(
+      extractRoughdraftReviewIndex(first).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+
+    const second = appendRoughdraftDocumentComment(first, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+
+    expect(second.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(second).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  it("closes an EOF-terminated details block before appending new endmatter", () => {
+    const markdown = ["# Doc", "", "<details>", "unfinished details"].join(
+      "\n",
+    );
+    const first = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+
+    expect(first).toContain(
+      "<details>\nunfinished details\n</details>\n\n---\n",
+    );
+    expect(
+      extractRoughdraftReviewIndex(first).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+});
