@@ -486,14 +486,25 @@ function htmlBlockStart(
     kind: "blank",
     ...(containerIndent !== undefined ? { containerIndent } : {}),
   });
-  const raw = trimmed.match(/^<(pre|script|style|textarea)(?=[\s>/]|$)/i);
+  const raw = trimmed.match(/^<(pre|script|style|textarea)(?=[\s>]|$)/i);
   if (raw?.[1]) {
     const end = new RegExp(`</${raw[1]}>`, "i");
     return end.test(trimmed.slice(raw[0].length))
       ? "done"
       : until(end, `</${raw[1].toLowerCase()}>`);
   }
-  if (/^<details(?=[\s>/]|$)/i.test(trimmed)) {
+  // CommonMark HTML block types 3-5: processing instruction, declaration and
+  // CDATA, each terminated by its own closing token.
+  if (/^<\?/.test(trimmed)) {
+    return /\?>/.test(trimmed.slice(2)) ? "done" : until(/\?>/, "?>");
+  }
+  if (/^<!\[CDATA\[/.test(trimmed)) {
+    return /\]\]>/.test(trimmed.slice(9)) ? "done" : until(/\]\]>/, "]]>");
+  }
+  if (/^<![A-Z]/.test(trimmed)) {
+    return />/.test(trimmed.slice(2)) ? "done" : until(/>/, ">");
+  }
+  if (/^<details(?=[\s>]|$)/i.test(trimmed)) {
     return /<\/details>/i.test(trimmed.slice(8))
       ? "done"
       : until(/<\/details>/i, "</details>");

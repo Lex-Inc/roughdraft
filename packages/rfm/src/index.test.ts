@@ -2293,3 +2293,99 @@ describe("list prefixes before HTML openers", () => {
     ).toEqual(["c1", "c2"]);
   });
 });
+
+describe("nested list HTML comments and CommonMark HTML block types", () => {
+  const endmatter = [
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("recognizes an HTML comment inside a third-level list item", () => {
+    const markdown = [
+      "- Item",
+      "  - Nested",
+      "    - <!--",
+      "      ~~~text",
+      "      -->",
+      "      Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      ...endmatter,
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("      ~~~text\n      -->");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  it("keeps a self-closing pre tag out of the raw-HTML state", () => {
+    const markdown = [
+      "<pre/>",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  for (const [name, open, close] of [
+    ["processing instruction", "<?php", "?>"],
+    ["CDATA", "<![CDATA[", "]]>"],
+  ] as const) {
+    it(`recognizes an HTML ${name} block before fence matching`, () => {
+      const markdown = [
+        open,
+        "~~~text",
+        close,
+        "",
+        "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+        ...endmatter,
+      ].join("\n");
+      expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+      expect(
+        extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+      ).toEqual(["c1"]);
+      const updated = appendRoughdraftReply(markdown, {
+        parentId: "c1",
+        id: "c2",
+        author: "user",
+        at: "2026-04-28T12:06:00.000Z",
+        message: "Done.",
+      });
+      expect(updated).toContain(`~~~text\n${close}`);
+    });
+  }
+});

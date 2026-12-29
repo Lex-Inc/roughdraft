@@ -1119,3 +1119,65 @@ describe("splitYamlDocumentMetadata HTML context state", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata nested comments and HTML block types", () => {
+  const endmatter = [
+    "",
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("recognizes an HTML comment inside a third-level list item", () => {
+    const input = [
+      "- Item",
+      "  - Nested",
+      "    - <!--",
+      "      ~~~text",
+      "      -->",
+      "      Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("      ~~~text\n      -->");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("keeps a self-closing pre tag out of the raw-HTML state", () => {
+    const input = [
+      "<pre/>",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("<pre/>");
+    expect(body).not.toContain("comments:");
+  });
+
+  for (const [name, open, close] of [
+    ["processing instruction", "<?php", "?>"],
+    ["CDATA", "<![CDATA[", "]]>"],
+  ] as const) {
+    it(`recognizes an HTML ${name} block before fence matching`, () => {
+      const input = [
+        open,
+        "~~~text",
+        close,
+        "",
+        "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+        ...endmatter,
+      ].join("\n");
+      const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+      expect(parsed).toContain("c1:");
+      expect(body).toContain(`~~~text\n${close}`);
+      expect(body).not.toContain("comments:");
+    });
+  }
+});
