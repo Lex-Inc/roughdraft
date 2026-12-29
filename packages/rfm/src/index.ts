@@ -340,8 +340,19 @@ export function validateRoughdraftMarkdown(
       if (!skipLine && !inHtmlComment) {
         if (htmlBlock) {
           if (htmlBlock.kind === "blank") {
-            if (line.trim() === "") htmlBlock = null;
-            skipLine = true;
+            if (
+              htmlBlock.containerIndent !== undefined &&
+              line.trim() !== "" &&
+              leadingIndentColumns(line) < htmlBlock.containerIndent
+            ) {
+              // The list container that held the blank-terminated HTML block
+              // ended, so the block ends with it and the dedented line is
+              // scanned normally.
+              htmlBlock = null;
+            } else {
+              if (line.trim() === "") htmlBlock = null;
+              skipLine = true;
+            }
           } else if (
             htmlBlock.containerIndent !== undefined &&
             line.trim() !== "" &&
@@ -358,19 +369,31 @@ export function validateRoughdraftMarkdown(
           }
         }
         if (!skipLine && !htmlBlock) {
-          if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
-            if (!line.includes("-->")) {
-              inHtmlComment = true;
-              const indent = leadingIndentColumns(line);
-              while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
-                listIndents.pop();
-              }
-              const active = listIndents[listIndents.length - 1] ?? 0;
-              htmlCommentContainerIndent =
-                active > 0 && indent >= active ? active : undefined;
+          let htmlCommentLine = /^[ \t]*<!--/.test(line);
+          if (htmlCommentLine) {
+            const indent = leadingIndentColumns(line);
+            while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+              listIndents.pop();
             }
-            skipLine = true;
-          } else {
+            const active = listIndents[listIndents.length - 1] ?? 0;
+            const containerIndent =
+              active > 0 && indent >= active ? active : undefined;
+            // Measure comment indentation relative to the active list
+            // container, so a comment at an item's content column inside a
+            // nested item is still recognized.
+            htmlCommentLine =
+              containerIndent !== undefined
+                ? indent - containerIndent <= 3
+                : indent <= 3;
+            if (htmlCommentLine) {
+              if (!line.includes("-->")) {
+                inHtmlComment = true;
+                htmlCommentContainerIndent = containerIndent;
+              }
+              skipLine = true;
+            }
+          }
+          if (!htmlCommentLine) {
             const orderedInterrupt =
               wasPreviousLineParagraph &&
               isNonInterruptingOrderedMarker(line) &&
@@ -653,8 +676,19 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
       if (!skipLine && !inHtmlComment) {
         if (htmlBlock) {
           if (htmlBlock.kind === "blank") {
-            if (line.trim() === "") htmlBlock = null;
-            skipLine = true;
+            if (
+              htmlBlock.containerIndent !== undefined &&
+              line.trim() !== "" &&
+              leadingIndentColumns(line) < htmlBlock.containerIndent
+            ) {
+              // The list container that held the blank-terminated HTML block
+              // ended, so the block ends with it and the dedented line is
+              // scanned normally.
+              htmlBlock = null;
+            } else {
+              if (line.trim() === "") htmlBlock = null;
+              skipLine = true;
+            }
           } else if (
             htmlBlock.containerIndent !== undefined &&
             line.trim() !== "" &&
@@ -671,19 +705,31 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
           }
         }
         if (!skipLine && !htmlBlock) {
-          if (leadingIndentColumns(line) <= 3 && /^[ \t]*<!--/.test(line)) {
-            if (!line.includes("-->")) {
-              inHtmlComment = true;
-              const indent = leadingIndentColumns(line);
-              while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
-                listIndents.pop();
-              }
-              const active = listIndents[listIndents.length - 1] ?? 0;
-              htmlCommentContainerIndent =
-                active > 0 && indent >= active ? active : undefined;
+          let htmlCommentLine = /^[ \t]*<!--/.test(line);
+          if (htmlCommentLine) {
+            const indent = leadingIndentColumns(line);
+            while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
+              listIndents.pop();
             }
-            skipLine = true;
-          } else {
+            const active = listIndents[listIndents.length - 1] ?? 0;
+            const containerIndent =
+              active > 0 && indent >= active ? active : undefined;
+            // Measure comment indentation relative to the active list
+            // container, so a comment at an item's content column inside a
+            // nested item is still recognized.
+            htmlCommentLine =
+              containerIndent !== undefined
+                ? indent - containerIndent <= 3
+                : indent <= 3;
+            if (htmlCommentLine) {
+              if (!line.includes("-->")) {
+                inHtmlComment = true;
+                htmlCommentContainerIndent = containerIndent;
+              }
+              skipLine = true;
+            }
+          }
+          if (!htmlCommentLine) {
             const orderedInterrupt =
               wasPreviousLineParagraph &&
               isNonInterruptingOrderedMarker(line) &&
@@ -1391,7 +1437,7 @@ const STANDALONE_HTML_TAG =
   /^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)$/;
 
 type HtmlBlockState =
-  | { kind: "blank" }
+  | { kind: "blank"; containerIndent?: number }
   | { kind: "until"; end: RegExp; close: string; containerIndent?: number };
 
 function isThematicBreak(line: string): boolean {
@@ -1574,6 +1620,10 @@ function htmlBlockStart(
     close,
     ...(containerIndent !== undefined ? { containerIndent } : {}),
   });
+  const blank = (): HtmlBlockState => ({
+    kind: "blank",
+    ...(containerIndent !== undefined ? { containerIndent } : {}),
+  });
   const raw = trimmed.match(/^<(pre|script|style|textarea)(?=[\s>/]|$)/i);
   if (raw?.[1]) {
     const end = new RegExp(`</${raw[1]}>`, "i");
@@ -1589,7 +1639,7 @@ function htmlBlockStart(
   if (
     new RegExp(`^</?(?:${HTML_BLOCK_TAGS})(?=[\\s>/]|$)`, "i").test(trimmed)
   ) {
-    return { kind: "blank" };
+    return blank();
   }
   // CommonMark HTML block type 7: a complete open or closing tag on a line by
   // itself starts a blank-terminated block. It cannot interrupt a paragraph.
@@ -1597,7 +1647,7 @@ function htmlBlockStart(
     !previousLineParagraph &&
     STANDALONE_HTML_TAG.test(trimmed.replace(/[ \t]+$/, ""))
   ) {
-    return { kind: "blank" };
+    return blank();
   }
   return null;
 }
@@ -1624,9 +1674,30 @@ function fencePrefixInfo(
   // indented code block, not a fence opener.
   if (leadIndent - base > 3) return null;
   if (markers.length > 0) {
+    // Compute the list container's content column the same way as
+    // `updateListContext`: excess padding after a marker belongs to the item
+    // content, so four or more columns past the container make the line
+    // indented code, not a fence opener.
+    let prefix = lead;
+    let containerIndent = base;
+    const chunks = markers.match(/(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/g);
+    for (const chunk of chunks ?? []) {
+      const markerText = /^(?:[-+*]|\d{1,9}[.)])/.exec(chunk)?.[0] ?? chunk;
+      const padding = chunk.slice(markerText.length);
+      const markerStart = indentationColumns(prefix);
+      const markerEnd = markerStart + markerText.length;
+      const paddingColumns = indentationColumns(padding, markerEnd) - markerEnd;
+      containerIndent =
+        paddingColumns === 0 || paddingColumns > 4
+          ? markerEnd + 1
+          : markerEnd + paddingColumns;
+      prefix += chunk;
+    }
+    const contentIndent = indentationColumns(lead + markers);
+    if (contentIndent - containerIndent > 3) return null;
     return {
       content,
-      containerIndent: indentationColumns(lead + markers),
+      containerIndent,
       inContainer: true,
     };
   }
@@ -1745,8 +1816,19 @@ function findYamlEndmatterDelimiterMatches(
       if (!skipLine && !inHtmlComment) {
         if (htmlBlock) {
           if (htmlBlock.kind === "blank") {
-            if (line.trim() === "") htmlBlock = null;
-            skipLine = true;
+            if (
+              htmlBlock.containerIndent !== undefined &&
+              line.trim() !== "" &&
+              leadingIndentColumns(line) < htmlBlock.containerIndent
+            ) {
+              // The list container that held the blank-terminated HTML block
+              // ended, so the block ends with it and the dedented line is
+              // scanned normally.
+              htmlBlock = null;
+            } else {
+              if (line.trim() === "") htmlBlock = null;
+              skipLine = true;
+            }
           } else if (
             htmlBlock.containerIndent !== undefined &&
             line.trim() !== "" &&

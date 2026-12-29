@@ -2045,3 +2045,95 @@ describe("YAML endmatter after a standalone inline-tag HTML block", () => {
     expect(updated).toContain("c2:");
   });
 });
+
+describe("blank-terminated HTML block inside a list ends with its container", () => {
+  it("opens a top-level fence from a dedented line after a list HTML block", () => {
+    const markdown = [
+      "- Item",
+      "",
+      "  <div>",
+      "~~~text",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Inside fence.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 0 });
+    expect(extractRoughdraftReviewIndex(markdown).items).toEqual([]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Second note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).toContain("body: Inside fence.");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(2);
+    expect(extractRoughdraftReviewIndex(updated).items).toHaveLength(1);
+  });
+});
+
+describe("HTML comment indentation relative to the list container", () => {
+  it("indexes and replies to a review after a comment at a nested item's content column", () => {
+    const markdown = [
+      "- outer",
+      "  - inner",
+      "    <!--",
+      "    ~~~text",
+      "    -->",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("    ~~~text");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("fence-shaped line after excess list-marker padding", () => {
+  it("keeps excess padding so the tildes stay indented-code content", () => {
+    const markdown = ["-     ~~~text", "      code line", ""].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 0 });
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).toContain("-     ~~~text\n      code line");
+    expect(updated).not.toMatch(/^ {6}~~~$/m);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+  });
+});

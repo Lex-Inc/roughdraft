@@ -1025,3 +1025,27 @@ describe("splitYamlDocumentMetadata standalone inline-tag HTML blocks", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata list-container blank HTML blocks", () => {
+  it("lets a dedented fence opener after a list HTML block swallow the YAML example", () => {
+    const input = [
+      "- Item",
+      "",
+      "  <div>",
+      "~~~text",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    body: Inside fence.",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toBeNull();
+    expect(body).toContain("~~~text");
+    expect(body).toContain("Inside fence.");
+  });
+});
