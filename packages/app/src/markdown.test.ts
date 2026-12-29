@@ -1181,3 +1181,45 @@ describe("splitYamlDocumentMetadata nested comments and HTML block types", () =>
     });
   }
 });
+
+describe("splitYamlDocumentMetadata deferred CriticMarkup and paragraph context", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("skips a closed fenced example with an unmatched review marker", () => {
+    const input = [
+      "```text",
+      "{>>",
+      "```",
+      "",
+      "Real {>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("```text\n{>>\n```");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("keeps a whole-line span as a paragraph before an ordered fence marker", () => {
+    const input = [
+      "{==Paragraph==}",
+      "2. ~~~text",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("2. ~~~text\n   {==this==}{>>Needs source<<}{#c1}.");
+    expect(body).not.toContain("comments:");
+  });
+});

@@ -2482,3 +2482,61 @@ describe("endmatter scans around CriticMarkup and single-line HTML blocks", () =
     ).toEqual(expect.arrayContaining(["c1", "c2"]));
   });
 });
+
+describe("repair 129 deferred CriticMarkup and paragraph context", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("skips a closed fenced example with an unmatched review marker", () => {
+    const markdown = [
+      "```text",
+      "{>>",
+      "```",
+      "",
+      "Real {>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Please revise.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(updated).toContain("```text\n{>>\n```");
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+
+  it("keeps a whole-line span as a paragraph before an ordered fence marker", () => {
+    const markdown = [
+      "{==Paragraph==}",
+      "2. ~~~text",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Please revise.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).not.toContain("   ~~~");
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+});

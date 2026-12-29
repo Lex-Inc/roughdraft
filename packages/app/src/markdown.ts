@@ -632,26 +632,125 @@ function maskCriticMarkupSpans(text: string): string {
     ["{~~", "~~}"],
   ];
   let out: string[] | null = null;
+  const masked = new Uint8Array(text.length);
+  let fence: { marker: string; length: number } | null = null;
   let i = 0;
+  let atLineStart = true;
   while (i < text.length) {
-    if (text[i] === "{") {
+    if (atLineStart) {
+      const newline = text.indexOf("\n", i);
+      const lineEnd = newline === -1 ? text.length : newline;
+      const rawLine = text.slice(i, lineEnd);
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (fence) {
+        const closing = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+        if (
+          closing &&
+          closing[1] &&
+          closing[1][0] === fence.marker &&
+          closing[1].length >= fence.length
+        ) {
+          fence = null;
+        }
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      const opening = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (
+        opening &&
+        opening[1] &&
+        !(opening[1][0] === "`" && (opening[2] ?? "").includes("`"))
+      ) {
+        fence = { marker: opening[1][0] as string, length: opening[1].length };
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      atLineStart = false;
+    }
+    const c = text[i] as string;
+    if (c === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+      let j = i + run;
+      let close = -1;
+      while (j < text.length) {
+        if (text[j] === "`") {
+          let other = 0;
+          while (j + other < text.length && text[j + other] === "`") other++;
+          if (other === run) {
+            close = j;
+            break;
+          }
+          j += other;
+        } else {
+          j++;
+        }
+      }
+      if (close !== -1) {
+        i = close + run;
+        atLineStart = i === 0 || text[i - 1] === "\n";
+        continue;
+      }
+      i += run;
+      atLineStart = i === 0 || text[i - 1] === "\n";
+      continue;
+    }
+    if (c === "{") {
       const pair = pairs.find(([open]) => text.startsWith(open, i));
       if (pair) {
         const close = text.indexOf(pair[1], i + 3);
         if (close !== -1) {
           const end = close + pair[1].length;
           if (!out) out = text.split("");
-          for (let k = i; k < end; k++) if (out[k] !== "\n") out[k] = " ";
+          for (let k = i; k < end; k++) {
+            if (out[k] !== "\n") out[k] = " ";
+            masked[k] = 1;
+          }
           i = end;
+          atLineStart = i === 0 || text[i - 1] === "\n";
           continue;
         }
       }
     }
     i++;
+    atLineStart = i > 0 && text[i - 1] === "\n";
   }
-  return out ? out.join("") : text;
+  if (!out) return text;
+  // A span that covered a whole line still forms a paragraph line: keep that line opaque but nonblank.
+  let scanLine = 0;
+  while (scanLine < out.length) {
+    const newline = out.indexOf("\n", scanLine);
+    const lineEnd = newline === -1 ? out.length : newline;
+    let hasContent = false;
+    let hasMasked = false;
+    for (let k = scanLine; k < lineEnd; k++) {
+      const ch = text[k] as string;
+      if (ch !== " " && ch !== "\t" && ch !== "\r") {
+        hasContent = true;
+        if (masked[k]) hasMasked = true;
+      }
+    }
+    if (
+      hasContent &&
+      hasMasked &&
+      out.slice(scanLine, lineEnd).join("").trim() === ""
+    ) {
+      for (let k = scanLine; k < lineEnd; k++) {
+        if (masked[k] && out[k] !== "\n") {
+          out[k] = "x";
+          break;
+        }
+      }
+    }
+    if (newline === -1) break;
+    scanLine = newline + 1;
+  }
+  return out.join("");
 }
-
 function findYamlEndmatterDelimiterMatches(
   text: string,
   start = 0,
