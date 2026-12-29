@@ -469,8 +469,9 @@ function htmlBlockStart(
   line: string,
   listIndents: number[] = [],
   previousLineParagraph = false,
+  allowMarkers = true,
 ): HtmlBlockState | "done" | null {
-  const prefix = fencePrefixInfo(line, listIndents);
+  const prefix = fencePrefixInfo(line, listIndents, allowMarkers);
   if (!prefix) return null;
   const containerIndent = prefix.inContainer
     ? prefix.containerIndent
@@ -621,10 +622,41 @@ function fenceContainerEnded(line: string, fence: FenceState): boolean {
   return leadingIndentColumns(line) < fence.containerIndent;
 }
 
+/** Complete CriticMarkup spans blanked (newlines kept), so a delimiter scan does not read review text as Markdown. */
+function maskCriticMarkupSpans(text: string): string {
+  const pairs: Array<[string, string]> = [
+    ["{>>", "<<}"],
+    ["{==", "==}"],
+    ["{++", "++}"],
+    ["{--", "--}"],
+    ["{~~", "~~}"],
+  ];
+  let out: string[] | null = null;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "{") {
+      const pair = pairs.find(([open]) => text.startsWith(open, i));
+      if (pair) {
+        const close = text.indexOf(pair[1], i + 3);
+        if (close !== -1) {
+          const end = close + pair[1].length;
+          if (!out) out = text.split("");
+          for (let k = i; k < end; k++) if (out[k] !== "\n") out[k] = " ";
+          i = end;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  return out ? out.join("") : text;
+}
+
 function findYamlEndmatterDelimiterMatches(
   text: string,
   start = 0,
 ): Array<{ index: number; length: number }> {
+  const scan = maskCriticMarkupSpans(text);
   const matches: Array<{ index: number; length: number }> = [];
   let fence: FenceState | null = null;
   let inHtmlComment = false;
@@ -634,10 +666,10 @@ function findYamlEndmatterDelimiterMatches(
   let lineStart = start;
   let previousLineParagraph = false;
 
-  while (lineStart <= text.length) {
-    const newline = text.indexOf("\n", lineStart);
-    const lineEnd = newline === -1 ? text.length : newline;
-    const rawLine = text.slice(lineStart, lineEnd);
+  while (lineStart <= scan.length) {
+    const newline = scan.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? scan.length : newline;
+    const rawLine = scan.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const wasPreviousLineParagraph = previousLineParagraph;
     previousLineParagraph = isParagraphBlockLine(line);
@@ -742,27 +774,28 @@ function findYamlEndmatterDelimiterMatches(
               line,
               listIndents,
               wasPreviousLineParagraph,
+              !orderedInterrupt,
             );
-            if (started !== "done") {
-              if (started) {
-                htmlBlock = started;
-              } else {
-                const opening = matchFenceOpening(
-                  line,
-                  listIndents,
-                  !orderedInterrupt,
-                );
-                if (opening) {
-                  fence = opening;
-                } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
-                  const contentLength = rawLine.endsWith("\r")
-                    ? rawLine.length - 1
-                    : rawLine.length;
-                  matches.push({
-                    index: lineStart - 1,
-                    length: contentLength + 1,
-                  });
-                }
+            if (started === "done") {
+              skipLine = true;
+            } else if (started) {
+              htmlBlock = started;
+            } else {
+              const opening = matchFenceOpening(
+                line,
+                listIndents,
+                !orderedInterrupt,
+              );
+              if (opening) {
+                fence = opening;
+              } else if (lineStart > start && /^---[ \t]*$/.test(line)) {
+                const contentLength = rawLine.endsWith("\r")
+                  ? rawLine.length - 1
+                  : rawLine.length;
+                matches.push({
+                  index: lineStart - 1,
+                  length: contentLength + 1,
+                });
               }
             }
           }

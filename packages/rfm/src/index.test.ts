@@ -2389,3 +2389,96 @@ describe("nested list HTML comments and CommonMark HTML block types", () => {
     });
   }
 });
+
+describe("endmatter scans around CriticMarkup and single-line HTML blocks", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("skips complete review spans when scanning endmatter delimiters", () => {
+    const markdown = [
+      "Please revisit {>>",
+      "~~~text",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(expect.arrayContaining(["c1", "c2"]));
+  });
+
+  for (const [name, open] of [
+    ["processing instruction", "<?php ?>"],
+    ["CDATA", "<![CDATA[]]>"],
+  ] as const) {
+    it(`clears paragraph state after a single-line ${name} block`, () => {
+      const markdown = [
+        open,
+        "<span>",
+        "~~~text",
+        "</span>",
+        "",
+        "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+        ...endmatter,
+      ].join("\n");
+      expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+      expect(
+        extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+      ).toEqual(["c1"]);
+      const updated = appendRoughdraftReply(markdown, {
+        parentId: "c1",
+        id: "c2",
+        author: "user",
+        at: "2026-04-28T12:06:00.000Z",
+        message: "Done.",
+      });
+      expect(
+        extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+      ).toEqual(expect.arrayContaining(["c1", "c2"]));
+    });
+  }
+
+  it("honors paragraph interruption before stripping HTML list prefixes", () => {
+    const markdown = [
+      "Paragraph",
+      "2. <div>",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(expect.arrayContaining(["c1", "c2"]));
+  });
+});
