@@ -345,17 +345,21 @@ function isLazyParagraphContinuation(
   return true;
 }
 
-function isParagraphBlockLine(line: string): boolean {
-  if (line.trim() === "") return false;
-  if (isThematicBreak(line)) return false;
+function htmlOpenerText(line: string): string {
   let rest = line;
   for (;;) {
     const marker = rest.match(/^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
     if (!marker) break;
     rest = rest.slice(marker[0].length);
-    if (rest === "") return false;
+    if (rest === "") return "";
   }
-  const trimmed = rest.replace(/^[ \t]*/, "");
+  return rest.replace(/^[ \t]*/, "");
+}
+
+function isParagraphBlockLine(line: string): boolean {
+  if (line.trim() === "") return false;
+  if (isThematicBreak(line)) return false;
+  const trimmed = htmlOpenerText(line);
   if (trimmed === "") return false;
   if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
@@ -466,19 +470,12 @@ function htmlBlockStart(
   listIndents: number[] = [],
   previousLineParagraph = false,
 ): HtmlBlockState | "done" | null {
-  const indent = leadingIndentColumns(line);
-  const activeList =
-    listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
-  const containerIndent =
-    activeList > 0 && indent >= activeList ? activeList : undefined;
-  // Measure indentation relative to the active list container, so a raw HTML
-  // block indented inside a nested list item is still recognized.
-  if (
-    containerIndent !== undefined ? indent - containerIndent > 3 : indent > 3
-  ) {
-    return null;
-  }
-  const trimmed = line.replace(/^[ \t]*/, "");
+  const prefix = fencePrefixInfo(line, listIndents);
+  if (!prefix) return null;
+  const containerIndent = prefix.inContainer
+    ? prefix.containerIndent
+    : undefined;
+  const trimmed = prefix.content.replace(/^[ \t]*/, "");
   const until = (end: RegExp, close: string): HtmlBlockState => ({
     kind: "until",
     end,
@@ -668,6 +665,9 @@ function findYamlEndmatterDelimiterMatches(
           // The closing line is still comment content; do not scan it as
           // Markdown (for example a `~~~ -->` line must not open a fence).
           skipLine = true;
+        } else {
+          // Interior lines of an HTML comment are not Markdown.
+          skipLine = true;
         }
       }
       if (!skipLine && !inHtmlComment) {
@@ -702,25 +702,22 @@ function findYamlEndmatterDelimiterMatches(
           }
         }
         if (!skipLine && !htmlBlock) {
-          let htmlCommentLine = /^[ \t]*<!--/.test(line);
-          if (htmlCommentLine) {
-            const indent = leadingIndentColumns(line);
-            while (indent < (listIndents[listIndents.length - 1] ?? 0)) {
-              listIndents.pop();
-            }
-            const active = listIndents[listIndents.length - 1] ?? 0;
-            const containerIndent =
-              active > 0 && indent >= active ? active : undefined;
-            // Measure comment indentation relative to the active list
-            // container, so a comment at an item's content column inside a
-            // nested item is still recognized.
-            htmlCommentLine =
-              containerIndent !== undefined
-                ? indent - containerIndent <= 3
-                : indent <= 3;
-            if (htmlCommentLine && !line.includes("-->")) {
-              inHtmlComment = true;
-              htmlCommentContainerIndent = containerIndent;
+          let htmlCommentLine = false;
+          if (htmlOpenerText(line).startsWith("<!--")) {
+            updateListContext(listIndents, line, wasPreviousLineParagraph);
+            const commentPrefix = fencePrefixInfo(line, listIndents);
+            if (
+              commentPrefix &&
+              htmlOpenerText(commentPrefix.content).startsWith("<!--")
+            ) {
+              htmlCommentLine = true;
+              if (!line.includes("-->")) {
+                inHtmlComment = true;
+                htmlCommentContainerIndent = commentPrefix.inContainer
+                  ? commentPrefix.containerIndent
+                  : undefined;
+              }
+              skipLine = true;
             }
           }
           if (!htmlCommentLine) {
@@ -759,6 +756,9 @@ function findYamlEndmatterDelimiterMatches(
             }
           }
         }
+      }
+      if (skipLine || inHtmlComment || htmlBlock) {
+        previousLineParagraph = false;
       }
     }
 

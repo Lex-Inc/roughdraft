@@ -2137,3 +2137,159 @@ describe("fence-shaped line after excess list-marker padding", () => {
     ).toEqual(["c1"]);
   });
 });
+
+describe("HTML comment interior lines are not Markdown", () => {
+  it("skips a fenced CriticMarkup example inside an HTML comment", () => {
+    const markdown = [
+      "<!--",
+      "~~~text",
+      "{==hidden==}{>>Hidden example<<}{#c1}",
+      "~~~",
+      "-->",
+      "",
+      "Visible {==item==}{>>Visible review<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("{==hidden==}{>>Hidden example<<}{#c1}");
+    expect(updated.indexOf("Visible")).toBeLessThan(updated.indexOf("c2"));
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("consumed HTML lines clear paragraph context", () => {
+  it("recognizes a standalone span after an HTML comment closing line", () => {
+    const markdown = [
+      "<!--",
+      "note -->",
+      "<span>",
+      "~~~text",
+      "",
+      "Visible {==item==}{>>Visible review<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("<span>\n~~~text");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("list prefixes before HTML openers", () => {
+  it("recognizes a pre block inside a stacked list item", () => {
+    const markdown = [
+      "- - <pre>",
+      "    ~~~text",
+      "    </pre>",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("    ~~~text\n    </pre>");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  it("recognizes an HTML comment inside a stacked list item", () => {
+    const markdown = [
+      "- - <!--",
+      "    ~~~text",
+      "    -->",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const validation = validateRoughdraftMarkdown(markdown);
+    expect(validation.ok).toBe(true);
+    expect(validation.summary).toMatchObject({ comments: 1 });
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("- - <!--\n    ~~~text\n    -->");
+    expect(
+      extractRoughdraftReviewIndex(updated)
+        .items.map((item) => item.id)
+        .sort(),
+    ).toEqual(["c1", "c2"]);
+  });
+});

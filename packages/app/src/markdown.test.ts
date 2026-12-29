@@ -1049,3 +1049,73 @@ describe("splitYamlDocumentMetadata list-container blank HTML blocks", () => {
     expect(body).toContain("Inside fence.");
   });
 });
+
+describe("splitYamlDocumentMetadata HTML context state", () => {
+  it("clears paragraph state after an HTML comment closing line", () => {
+    const input = [
+      "<!--",
+      "note -->",
+      "<span>",
+      "~~~text",
+      "",
+      "Visible {==item==}{>>Visible review<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<span>\n~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("skips CriticMarkup lines inside HTML comments", () => {
+    const input = [
+      "<!--",
+      "~~~text",
+      "{==hidden==}{>>Hidden example<<}{#c1}",
+      "~~~",
+      "-->",
+      "",
+      "Visible {==item==}{>>Visible review<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("<!--");
+    expect(body).toContain("Hidden example");
+  });
+
+  it("recognizes a pre block inside a stacked list item", () => {
+    const input = [
+      "- - <pre>",
+      "    ~~~text",
+      "    </pre>",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("- - <pre>\n    ~~~text\n    </pre>");
+    expect(body).not.toContain("comments:");
+  });
+});
