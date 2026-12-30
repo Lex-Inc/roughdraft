@@ -204,6 +204,17 @@ function isReviewEndmatterOpener(markdown: string, lineStart: number): boolean {
   );
 }
 
+function isValidYamlFrontmatterContent(content: string): boolean {
+  try {
+    const parsed: unknown = parseYaml(content);
+    return (
+      parsed === null || (typeof parsed === "object" && !Array.isArray(parsed))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isRoughdraftReviewEndmatter(endmatter: string): boolean {
   const yamlText = endmatter.replace(/^---[ \t]*(?:\r\n|\n)/, "");
   let parsed: unknown;
@@ -229,7 +240,8 @@ export function splitYamlFrontmatter(markdown: string): YamlFrontmatterSplit {
   const openingDelimiter = markdown.match(/^---[ \t]*(?:\r\n|\n)/);
   if (!openingDelimiter) return { frontmatter: null, body: markdown };
 
-  let lineStart = openingDelimiter[0].length;
+  const contentStart = openingDelimiter[0].length;
+  let lineStart = contentStart;
 
   while (lineStart < markdown.length) {
     const nextLineBreak = markdown.indexOf("\n", lineStart);
@@ -242,7 +254,10 @@ export function splitYamlFrontmatter(markdown: string): YamlFrontmatterSplit {
     if (isYamlFrontmatterDelimiter(line)) {
       // A leading rule with no closing delimiter must not swallow the YAML
       // endmatter opener that the writer appends later.
-      if (isReviewEndmatterOpener(markdown, lineStart)) {
+      if (
+        isReviewEndmatterOpener(markdown, lineStart) &&
+        !isValidYamlFrontmatterContent(markdown.slice(contentStart, lineStart))
+      ) {
         lineStart = lineEnd;
         continue;
       }
@@ -377,13 +392,45 @@ function isParagraphBlockLine(line: string): boolean {
   return true;
 }
 
+function paragraphStateForLine(
+  line: string,
+  wasPreviousLineParagraph: boolean,
+  activeIndent: number,
+): boolean {
+  if (wasPreviousLineParagraph && isSetextUnderline(line, activeIndent)) {
+    return false;
+  }
+  const indent = leadingIndentColumns(line);
+  if (wasPreviousLineParagraph && indent - activeIndent >= 4) {
+    // Indented code cannot interrupt a paragraph, so this stays paragraph text.
+    return true;
+  }
+  if (
+    wasPreviousLineParagraph &&
+    isNonInterruptingOrderedMarker(line) &&
+    indent >= activeIndent
+  ) {
+    // An ordered list starting above 1 cannot interrupt a paragraph.
+    return true;
+  }
+  if (
+    !wasPreviousLineParagraph &&
+    line.trim() !== "" &&
+    indent - activeIndent >= 4
+  ) {
+    // A fresh four-column indented line starts an indented code block.
+    return false;
+  }
+  return isParagraphBlockLine(line);
+}
+
 function isNonInterruptingOrderedMarker(line: string): boolean {
   const marker = line.match(/^[ \t]*(\d{1,9})[.)](?:[ \t]+|$)/);
   return Boolean(marker && marker[1] !== "1");
 }
 
-function isSetextUnderline(line: string): boolean {
-  if (leadingIndentColumns(line) > 3) return false;
+function isSetextUnderline(line: string, baseIndent = 0): boolean {
+  if (leadingIndentColumns(line) - baseIndent > 3) return false;
   const trimmed = line.replace(/^[ \t]*/, "");
   return /^(?:=+|-+)[ \t]*$/.test(trimmed);
 }
@@ -404,7 +451,10 @@ function updateListContext(
   }
   // A setext underline (`Heading` then `-`) is paragraph text, not an empty
   // list item; it must not open a container for following fences.
-  if (allowLazyContinuation && isSetextUnderline(line)) {
+  if (
+    allowLazyContinuation &&
+    isSetextUnderline(line, listIndents[listIndents.length - 1] ?? 0)
+  ) {
     return;
   }
   // An ordered list that does not start at 1 cannot interrupt a paragraph in
@@ -648,9 +698,13 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       const rawLine = text.slice(i, lineEnd);
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
       const wasPreviousLineParagraph = previousLineParagraph;
-      previousLineParagraph =
-        !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
-        isParagraphBlockLine(line);
+      const activeIndent =
+        listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+      previousLineParagraph = paragraphStateForLine(
+        line,
+        wasPreviousLineParagraph,
+        activeIndent,
+      );
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -905,9 +959,13 @@ function findYamlEndmatterDelimiterMatches(
     const rawLine = scan.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const wasPreviousLineParagraph = previousLineParagraph;
-    previousLineParagraph =
-      !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
-      isParagraphBlockLine(line);
+    const activeIndent =
+      listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+    previousLineParagraph = paragraphStateForLine(
+      line,
+      wasPreviousLineParagraph,
+      activeIndent,
+    );
 
     let closedFenceLine = false;
     if (fence) {

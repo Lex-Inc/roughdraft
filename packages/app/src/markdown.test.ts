@@ -1477,3 +1477,97 @@ describe("splitYamlDocumentMetadata deferred Codex P2 fixes", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata Codex P2 follow-up regressions", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("keeps valid frontmatter closed before nested review-like body text", () => {
+    const input = [
+      "---",
+      "title: Notes",
+      "---",
+      "comments:",
+      "  Introductory prose",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      "---",
+      "",
+      "Body after break.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const {
+      frontmatter,
+      body,
+      endmatter: parsed,
+    } = splitYamlDocumentMetadata(input);
+    expect(frontmatter).toBe("---\ntitle: Notes\n---\n");
+    expect(body).toContain("Introductory prose");
+    expect(body).toContain("Please revisit {==this==}");
+    expect(parsed).toContain("c1:");
+  });
+
+  it("clears paragraph state after a leading indented code line", () => {
+    const input = [
+      "    sample",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("    sample");
+    expect(body).toContain("2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("honors non-interrupting ordered markers when classifying paragraph lines", () => {
+    const input = [
+      "Paragraph",
+      "2. # Heading",
+      "2. ~~~text",
+      "   Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("2. # Heading");
+    expect(body).toContain("2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("measures setext indentation within the active list container", () => {
+    const input = [
+      "- Parent",
+      "  - Heading",
+      "    ===",
+      "    2. ~~~text",
+      "       example",
+      "       ~~~",
+      "",
+      "    Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("    ===");
+    expect(body).toContain("    2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+});
