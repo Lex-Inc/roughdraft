@@ -44,6 +44,7 @@ import {
   DialogTrigger,
 } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
+import { LandingFilePicker } from "./LandingFilePicker";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 import {
   detectBackend,
@@ -2008,6 +2009,14 @@ export function App() {
   }
 
   if (!requestedPathState.rawPath || loadError) {
+    if (
+      !requestedPathState.rawPath &&
+      !loadError &&
+      backend?.info.kind === "local-files"
+    ) {
+      return <LandingFilePicker backend={backend} />;
+    }
+
     return (
       <>
         <Homepage

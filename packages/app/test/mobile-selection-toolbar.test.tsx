@@ -83,6 +83,16 @@ async function click(element: Element) {
   });
 }
 
+function findFirstTextNode(node: Node | null): Text | null {
+  if (!node) return null;
+  if (node.nodeType === Node.TEXT_NODE) return node as Text;
+  for (const child of node.childNodes) {
+    const textNode = findFirstTextNode(child);
+    if (textNode) return textNode;
+  }
+  return null;
+}
+
 describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -192,10 +202,10 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
 
     // Mock window selection
     const range = document.createRange();
-    const pmNode = editor.view.dom.firstChild?.firstChild;
-    if (pmNode) {
+    const pmNode = findFirstTextNode(editor.view.dom);
+    if (pmNode?.nodeType === Node.TEXT_NODE) {
       range.setStart(pmNode, 0);
-      range.setEnd(pmNode, 5);
+      range.setEnd(pmNode, Math.min(5, pmNode.textContent?.length ?? 0));
     }
 
     const sel = window.getSelection();
@@ -247,27 +257,32 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
     });
 
     // In mobile mode, mobile toolbar should be visible
-    const toolbar = getByTestId(container, "mobile-selection-toolbar");
+    const toolbar = getByTestId(document.body, "mobile-selection-toolbar");
     expect(toolbar).toBeDefined();
+    expect(toolbar.parentElement).toBe(document.body);
+    expect(toolbar.className).toContain("fixed");
+    expect((toolbar as HTMLElement).style.bottom).toBe(
+      "var(--keyboard-inset-bottom, 0px)",
+    );
 
     // Desktop selection-menu should NOT be rendered
     expect(queryByTestId(container, "selection-menu")).toBeNull();
 
     // Verify all 5 CriticMarkup actions exist
     expect(
-      getByTestId(container, "mobile-selection-action-comment"),
+      getByTestId(document.body, "mobile-selection-action-comment"),
     ).toBeDefined();
     expect(
-      getByTestId(container, "mobile-selection-action-insert"),
+      getByTestId(document.body, "mobile-selection-action-insert"),
     ).toBeDefined();
     expect(
-      getByTestId(container, "mobile-selection-action-delete"),
+      getByTestId(document.body, "mobile-selection-action-delete"),
     ).toBeDefined();
     expect(
-      getByTestId(container, "mobile-selection-action-replace"),
+      getByTestId(document.body, "mobile-selection-action-replace"),
     ).toBeDefined();
     expect(
-      getByTestId(container, "mobile-selection-action-highlight"),
+      getByTestId(document.body, "mobile-selection-action-highlight"),
     ).toBeDefined();
   });
 
@@ -301,7 +316,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
       );
     });
 
-    const toolbar = getByTestId(container, "mobile-selection-toolbar");
+    const toolbar = getByTestId(document.body, "mobile-selection-toolbar");
     const actionTestIds = [
       "mobile-selection-action-comment",
       "mobile-selection-action-insert",
@@ -348,7 +363,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
     });
 
     const commentButton = getByTestId(
-      container,
+      document.body,
       "mobile-selection-action-comment",
     );
 
@@ -404,7 +419,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
       );
     });
 
-    await click(getByTestId(container, "mobile-selection-action-comment"));
+    await click(getByTestId(document.body, "mobile-selection-action-comment"));
     expect(onAddComment).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -414,7 +429,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
         requestAnimationFrame(() => resolve()),
       );
     });
-    await click(getByTestId(container, "mobile-selection-action-insert"));
+    await click(getByTestId(document.body, "mobile-selection-action-insert"));
     expect(onSuggestInsertion).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -424,7 +439,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
         requestAnimationFrame(() => resolve()),
       );
     });
-    await click(getByTestId(container, "mobile-selection-action-delete"));
+    await click(getByTestId(document.body, "mobile-selection-action-delete"));
     expect(onSuggestDeletion).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -434,7 +449,7 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
         requestAnimationFrame(() => resolve()),
       );
     });
-    await click(getByTestId(container, "mobile-selection-action-replace"));
+    await click(getByTestId(document.body, "mobile-selection-action-replace"));
     expect(onSuggestReplacement).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -444,8 +459,77 @@ describe("EditorContextMenu - Mobile Touch Selection Toolbar", () => {
         requestAnimationFrame(() => resolve()),
       );
     });
-    await click(getByTestId(container, "mobile-selection-action-highlight"));
+    await click(
+      getByTestId(document.body, "mobile-selection-action-highlight"),
+    );
     expect(onHighlight).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders suggestion accept and reject actions and removes the portal after selection collapse", async () => {
+    await act(async () => {
+      root.render(
+        <EditorContextMenu
+          editor={editor}
+          backend={createMockBackend()}
+          isMobile={true}
+          onAddComment={vi.fn()}
+          onSuggestInsertion={vi.fn()}
+          onSuggestDeletion={vi.fn()}
+          onSuggestReplacement={vi.fn()}
+          onHighlight={vi.fn()}
+        >
+          <div
+            ref={(node) => {
+              if (node) node.appendChild(editor.view.dom);
+            }}
+          />
+        </EditorContextMenu>,
+      );
+      editor.commands.setContent(
+        '<p><span data-critic-change-kind="addition" data-critic-change-id="s1" data-critic-change-at="2026-01-01T00:00:00.000Z">new suggested text</span></p>',
+      );
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      selectTextInEditor(1, 6);
+      editor.emit("selectionUpdate");
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+
+    expect(
+      getByTestId(document.body, "mobile-selection-action-accept"),
+    ).toBeDefined();
+    expect(
+      getByTestId(document.body, "mobile-selection-action-reject"),
+    ).toBeDefined();
+
+    await click(getByTestId(document.body, "mobile-selection-action-accept"));
+    expect(editor.getHTML()).not.toContain("data-critic-change-id");
+
+    await act(async () => {
+      editor.commands.setContent(
+        '<p><span data-critic-change-kind="addition" data-critic-change-id="s1" data-critic-change-at="2026-01-01T00:00:00.000Z">new suggested text</span></p>',
+      );
+      selectTextInEditor(1, 6);
+      editor.emit("selectionUpdate");
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    await click(getByTestId(document.body, "mobile-selection-action-reject"));
+    expect(editor.getHTML()).not.toContain("data-critic-change-id");
+
+    await act(async () => {
+      editor.commands.setTextSelection(1);
+      editor.emit("selectionUpdate");
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    expect(queryByTestId(document.body, "mobile-selection-toolbar")).toBeNull();
   });
 
   it("renders desktop selection-menu when isMobile={false}", async () => {

@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bold,
@@ -685,6 +686,204 @@ export function EditorContextMenu({
     }
   }, [backend, close, editor, resolveLinkUrl]);
 
+  const mobileSelectionToolbar =
+    effectiveIsMobile && selectionMenuVisible ? (
+      <div
+        data-testid="mobile-selection-toolbar"
+        className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around gap-1 border-t border-stone-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-lg backdrop-blur-xl animate-in slide-in-from-bottom duration-150 ease-out"
+        style={{
+          bottom: "var(--keyboard-inset-bottom, 0px)",
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        {selectionMenuState.activeCriticChangeId ? (
+          <>
+            <button
+              type="button"
+              data-testid="mobile-selection-action-accept"
+              aria-label="Accept suggestion"
+              className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 px-2 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition hover:bg-emerald-100 dark:hover:bg-emerald-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={() => {
+                if (selectionMenuState.activeCriticChangeId) {
+                  editor
+                    ?.chain()
+                    .focus()
+                    .acceptCriticChange(selectionMenuState.activeCriticChangeId)
+                    .run();
+                }
+                setSelectionActionPosition(null);
+              }}
+            >
+              <Check className="size-4 shrink-0" />
+              <span>Accept</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-selection-action-reject"
+              aria-label="Reject suggestion"
+              className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 px-2 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 transition hover:bg-rose-100 dark:hover:bg-rose-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={() => {
+                if (selectionMenuState.activeCriticChangeId) {
+                  editor
+                    ?.chain()
+                    .focus()
+                    .rejectCriticChange(selectionMenuState.activeCriticChangeId)
+                    .run();
+                }
+                setSelectionActionPosition(null);
+              }}
+            >
+              <X className="size-4 shrink-0" />
+              <span>Reject</span>
+            </button>
+          </>
+        ) : null}
+
+        <button
+          type="button"
+          data-testid="mobile-selection-action-comment"
+          aria-label="Comment"
+          disabled={!onAddComment || editor?.state.selection.empty}
+          className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[#E8E3DB] dark:bg-slate-700 px-2 py-2 text-xs font-semibold text-stone-900 dark:text-slate-100 transition hover:bg-[#ded8ce] dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={() => {
+            onAddComment?.();
+            setSelectionActionPosition(null);
+          }}
+        >
+          <MessageSquarePlus className="size-4 shrink-0" />
+          <span>Comment</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="mobile-selection-action-insert"
+          aria-label="Insert"
+          disabled={!onSuggestInsertion}
+          className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 px-2 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 transition hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={() => {
+            onSuggestInsertion?.();
+            setSelectionActionPosition(null);
+          }}
+        >
+          <Plus className="size-4 shrink-0" />
+          <span>Insert</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="mobile-selection-action-delete"
+          aria-label="Delete"
+          disabled={!onSuggestDeletion || editor?.state.selection.empty}
+          className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-rose-50 dark:bg-rose-950/30 px-2 py-2 text-xs font-semibold text-rose-800 dark:text-rose-300 transition hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={() => {
+            onSuggestDeletion?.();
+            setSelectionActionPosition(null);
+          }}
+        >
+          <Trash2 className="size-4 shrink-0" />
+          <span>Delete</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="mobile-selection-action-replace"
+          aria-label="Replace"
+          disabled={!onSuggestReplacement || editor?.state.selection.empty}
+          className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-950/30 px-2 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 transition hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={() => {
+            onSuggestReplacement?.();
+            setSelectionActionPosition(null);
+          }}
+        >
+          <RefreshCw className="size-4 shrink-0" />
+          <span>Replace</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="mobile-selection-action-highlight"
+          aria-label="Highlight"
+          disabled={
+            (!onHighlight && !onAddComment) || editor?.state.selection.empty
+          }
+          className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-yellow-50 dark:bg-yellow-950/30 px-2 py-2 text-xs font-semibold text-yellow-800 dark:text-yellow-300 transition hover:bg-yellow-100 dark:hover:bg-yellow-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={() => {
+            if (onHighlight) {
+              onHighlight();
+            } else {
+              onAddComment?.();
+            }
+            setSelectionActionPosition(null);
+          }}
+        >
+          <Highlighter className="size-4 shrink-0" />
+          <span>Highlight</span>
+        </button>
+      </div>
+    ) : null;
   return (
     <div
       ref={containerRef}
@@ -856,208 +1055,11 @@ export function EditorContextMenu({
           </div>
         </div>
       ) : null}
-      {effectiveIsMobile && selectionMenuVisible ? (
-        <div
-          data-testid="mobile-selection-toolbar"
-          className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around gap-1 border-t border-stone-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-lg backdrop-blur-xl animate-in slide-in-from-bottom duration-150 ease-out"
-          style={{
-            bottom:
-              "calc(var(--keyboard-inset-bottom, 0px) + env(safe-area-inset-bottom, 0px))",
-          }}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onMouseDown={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-        >
-          {selectionMenuState.activeCriticChangeId ? (
-            <>
-              <button
-                type="button"
-                data-testid="mobile-selection-action-accept"
-                aria-label="Accept suggestion"
-                className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 px-2 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition hover:bg-emerald-100 dark:hover:bg-emerald-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onClick={() => {
-                  if (selectionMenuState.activeCriticChangeId) {
-                    editor
-                      ?.chain()
-                      .focus()
-                      .acceptCriticChange(
-                        selectionMenuState.activeCriticChangeId,
-                      )
-                      .run();
-                  }
-                  setSelectionActionPosition(null);
-                }}
-              >
-                <Check className="size-4 shrink-0" />
-                <span>Accept</span>
-              </button>
-              <button
-                type="button"
-                data-testid="mobile-selection-action-reject"
-                aria-label="Reject suggestion"
-                className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 px-2 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 transition hover:bg-rose-100 dark:hover:bg-rose-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onClick={() => {
-                  if (selectionMenuState.activeCriticChangeId) {
-                    editor
-                      ?.chain()
-                      .focus()
-                      .rejectCriticChange(
-                        selectionMenuState.activeCriticChangeId,
-                      )
-                      .run();
-                  }
-                  setSelectionActionPosition(null);
-                }}
-              >
-                <X className="size-4 shrink-0" />
-                <span>Reject</span>
-              </button>
-            </>
-          ) : null}
-
-          <button
-            type="button"
-            data-testid="mobile-selection-action-comment"
-            aria-label="Comment"
-            disabled={!onAddComment || editor?.state.selection.empty}
-            className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[#E8E3DB] dark:bg-slate-700 px-2 py-2 text-xs font-semibold text-stone-900 dark:text-slate-100 transition hover:bg-[#ded8ce] dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={() => {
-              onAddComment?.();
-              setSelectionActionPosition(null);
-            }}
-          >
-            <MessageSquarePlus className="size-4 shrink-0" />
-            <span>Comment</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-selection-action-insert"
-            aria-label="Insert"
-            disabled={!onSuggestInsertion}
-            className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 px-2 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 transition hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={() => {
-              onSuggestInsertion?.();
-              setSelectionActionPosition(null);
-            }}
-          >
-            <Plus className="size-4 shrink-0" />
-            <span>Insert</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-selection-action-delete"
-            aria-label="Delete"
-            disabled={!onSuggestDeletion || editor?.state.selection.empty}
-            className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-rose-50 dark:bg-rose-950/30 px-2 py-2 text-xs font-semibold text-rose-800 dark:text-rose-300 transition hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={() => {
-              onSuggestDeletion?.();
-              setSelectionActionPosition(null);
-            }}
-          >
-            <Trash2 className="size-4 shrink-0" />
-            <span>Delete</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-selection-action-replace"
-            aria-label="Replace"
-            disabled={!onSuggestReplacement || editor?.state.selection.empty}
-            className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-950/30 px-2 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 transition hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={() => {
-              onSuggestReplacement?.();
-              setSelectionActionPosition(null);
-            }}
-          >
-            <RefreshCw className="size-4 shrink-0" />
-            <span>Replace</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-selection-action-highlight"
-            aria-label="Highlight"
-            disabled={
-              (!onHighlight && !onAddComment) || editor?.state.selection.empty
-            }
-            className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-yellow-50 dark:bg-yellow-950/30 px-2 py-2 text-xs font-semibold text-yellow-800 dark:text-yellow-300 transition hover:bg-yellow-100 dark:hover:bg-yellow-900/50 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={() => {
-              if (onHighlight) {
-                onHighlight();
-              } else {
-                onAddComment?.();
-              }
-              setSelectionActionPosition(null);
-            }}
-          >
-            <Highlighter className="size-4 shrink-0" />
-            <span>Highlight</span>
-          </button>
-        </div>
-      ) : null}
+      {mobileSelectionToolbar &&
+      typeof document !== "undefined" &&
+      document.body
+        ? createPortal(mobileSelectionToolbar, document.body)
+        : null}
       {linkPopoverState ? (
         <div
           ref={linkPopoverRef}
