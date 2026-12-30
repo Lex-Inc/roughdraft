@@ -1767,3 +1767,52 @@ describe("splitYamlDocumentMetadata repair 133 table, list-prefix masker and bar
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata repair 134 escaped backticks and list-container reference continuations", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("ignores an escaped backtick while masking a root comment", () => {
+    const input = [
+      "Earlier paragraph mentions \\`escaped tick.",
+      "",
+      "{>>Root comment with `code` and snippet:",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("Earlier paragraph mentions \\`escaped tick.");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("measures reference definition continuations within a list item", () => {
+    const input = [
+      "- Parent",
+      "",
+      "  [ref]:",
+      "    /url",
+      '    "Title"',
+      "  2. ~~~text",
+      "     example",
+      "     ~~~",
+      "",
+      "  Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("  [ref]:");
+    expect(body).toContain("     example\n     ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});

@@ -3272,3 +3272,70 @@ describe("repair 133 table, list-prefix masker and bare-label regressions", () =
     );
   });
 });
+
+describe("repair 134 escaped backticks and list-container reference continuations", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("ignores an escaped backtick while masking a root comment", () => {
+    const markdown = [
+      "Earlier paragraph mentions \\`escaped tick.",
+      "",
+      "{>>Root comment with `code` and snippet:",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("Root comment with `code` and snippet:");
+  });
+
+  it("measures reference definition continuations within a list item", () => {
+    const markdown = [
+      "- Parent",
+      "",
+      "  [ref]:",
+      "    /url",
+      '    "Title"',
+      "  2. ~~~text",
+      "     example",
+      "     ~~~",
+      "",
+      "  Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated).toContain("     example\n     ~~~");
+    expect(updated).toContain("Added a source.");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+});

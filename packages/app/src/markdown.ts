@@ -374,6 +374,7 @@ function htmlOpenerText(line: string): string {
 function isLinkReferenceDefinitionLine(
   line: string,
   nextLine?: string,
+  baseIndent = 0,
 ): boolean {
   const trimmed = htmlOpenerText(line);
   if (
@@ -385,7 +386,7 @@ function isLinkReferenceDefinitionLine(
   }
   if (!/^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)) return false;
   // A bare label is only a definition when the next line supplies the destination.
-  if (nextLine === undefined || leadingIndentColumns(nextLine) > 3)
+  if (nextLine === undefined || leadingIndentColumns(nextLine) - baseIndent > 3)
     return false;
   const nextTrimmed = nextLine.replace(/^[ \t]*/, "");
   if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(nextTrimmed)) return false;
@@ -447,8 +448,9 @@ function isTableDelimiterRow(line: string): number | null {
   return cells.length;
 }
 
-function isLinkReferenceDestinationLine(line: string): boolean {
-  if (line.trim() === "" || leadingIndentColumns(line) > 3) return false;
+function isLinkReferenceDestinationLine(line: string, baseIndent = 0): boolean {
+  if (line.trim() === "" || leadingIndentColumns(line) - baseIndent > 3)
+    return false;
   const trimmed = line.replace(/^[ \t]*/, "");
   if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|>|<!--)/.test(trimmed)) return false;
@@ -457,8 +459,8 @@ function isLinkReferenceDestinationLine(line: string): boolean {
   );
 }
 
-function isLinkReferenceTitleLine(line: string): boolean {
-  if (leadingIndentColumns(line) > 3) return false;
+function isLinkReferenceTitleLine(line: string, baseIndent = 0): boolean {
+  if (leadingIndentColumns(line) - baseIndent > 3) return false;
   const trimmed = line.replace(/^[ \t]*/, "");
   return /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/.test(
     trimmed,
@@ -474,11 +476,13 @@ function hasInlineLinkTitle(trimmed: string): boolean {
 function linkDefinitionContinuation(
   line: string,
   nextLine: string | undefined,
+  baseIndent = 0,
 ): LinkDefinitionContinuation {
   const trimmed = htmlOpenerText(line);
   if (/^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)) {
     // A bare label is a definition only when the next line supplies the destination.
-    return nextLine !== undefined && isLinkReferenceDestinationLine(nextLine)
+    return nextLine !== undefined &&
+      isLinkReferenceDestinationLine(nextLine, baseIndent)
       ? "destination"
       : null;
   }
@@ -534,14 +538,14 @@ function paragraphStateWithTables(
   const wasParagraphBefore = wasPreviousLineParagraph;
   if (linkDef.continuation !== null) {
     if (linkDef.continuation === "destination") {
-      if (isLinkReferenceDestinationLine(line)) {
+      if (isLinkReferenceDestinationLine(line, activeIndent)) {
         const trimmed = line.replace(/^[ \t]*/, "");
         linkDef.continuation = hasInlineLinkTitle(trimmed) ? null : "title";
         table.inTable = null;
         table.pendingHeader = null;
         return false;
       }
-    } else if (isLinkReferenceTitleLine(line)) {
+    } else if (isLinkReferenceTitleLine(line, activeIndent)) {
       linkDef.continuation = null;
       table.inTable = null;
       table.pendingHeader = null;
@@ -577,7 +581,11 @@ function paragraphStateWithTables(
     nextLine,
   );
   if (!wasParagraphBefore) {
-    linkDef.continuation = linkDefinitionContinuation(line, nextLine);
+    linkDef.continuation = linkDefinitionContinuation(
+      line,
+      nextLine,
+      activeIndent,
+    );
   } else {
     linkDef.continuation = null;
   }
@@ -588,12 +596,16 @@ function paragraphStateWithTables(
   return paragraph;
 }
 
-function isParagraphBlockLine(line: string, nextLine?: string): boolean {
+function isParagraphBlockLine(
+  line: string,
+  nextLine?: string,
+  baseIndent = 0,
+): boolean {
   if (line.trim() === "") return false;
   if (isThematicBreak(line)) return false;
   const trimmed = htmlOpenerText(line);
   if (trimmed === "") return false;
-  if (isLinkReferenceDefinitionLine(line, nextLine)) return false;
+  if (isLinkReferenceDefinitionLine(line, nextLine, baseIndent)) return false;
   if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
   if (/^<!--/.test(trimmed)) return false;
@@ -642,12 +654,12 @@ function paragraphStateForLine(
   }
   if (
     wasPreviousLineParagraph &&
-    isLinkReferenceDefinitionLine(line, nextLine)
+    isLinkReferenceDefinitionLine(line, nextLine, activeIndent)
   ) {
     // A link reference definition cannot interrupt a paragraph.
     return true;
   }
-  return isParagraphBlockLine(line, nextLine);
+  return isParagraphBlockLine(line, nextLine, activeIndent);
 }
 
 function isNonInterruptingOrderedMarker(line: string): boolean {
@@ -1126,6 +1138,14 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
     }
     const c = text[i] as string;
     if (c === "`") {
+      let backslashes = 0;
+      while (i - backslashes - 1 >= 0 && text[i - backslashes - 1] === "\\")
+        backslashes++;
+      if (backslashes % 2 === 1) {
+        i++;
+        atLineStart = false;
+        continue;
+      }
       let run = 0;
       while (i + run < text.length && text[i + run] === "`") run++;
       let j = i + run;
