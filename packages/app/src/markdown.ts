@@ -473,37 +473,101 @@ function hasInlineLinkTitle(trimmed: string): boolean {
   );
 }
 
-function linkDefinitionContinuation(
+type LinkTitleDelimiter = '"' | "'" | "(";
+
+function linkTitleClosingDelimiter(open: LinkTitleDelimiter): string {
+  return open === "(" ? ")" : open;
+}
+
+function hasLinkTitleClosingDelimiter(
+  rest: string,
+  open: LinkTitleDelimiter,
+): boolean {
+  const close = linkTitleClosingDelimiter(open);
+  let backslashes = 0;
+  for (const ch of rest) {
+    if (ch === close && backslashes % 2 === 0) return true;
+    if (ch === "\\") backslashes += 1;
+    else backslashes = 0;
+  }
+  return false;
+}
+
+function multilineLinkTitleStart(
+  line: string,
+  baseIndent = 0,
+): LinkTitleDelimiter | null {
+  if (line.trim() === "" || leadingIndentColumns(line) - baseIndent > 3)
+    return null;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  const open = trimmed[0];
+  if (open !== '"' && open !== "'" && open !== "(") return null;
+  return hasLinkTitleClosingDelimiter(trimmed.slice(1), open) ? null : open;
+}
+
+function multilineLinkTitleAfterDestination(
+  trimmed: string,
+): LinkTitleDelimiter | null {
+  const destinationPart = trimmed.replace(
+    /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*/,
+    "",
+  );
+  const match = destinationPart.match(/^(?:<[^<>\n]*>|\S+)[ \t]+(["'(])/);
+  if (!match) return null;
+  const open = match[1] as LinkTitleDelimiter;
+  const rest = destinationPart.slice(match[0].length);
+  return hasLinkTitleClosingDelimiter(rest, open) ? null : open;
+}
+
+interface LinkDefinitionUpdate {
+  continuation: LinkDefinitionContinuation;
+  titleDelimiter: LinkTitleDelimiter | null;
+}
+
+function linkDefinitionUpdate(
   line: string,
   nextLine: string | undefined,
   baseIndent = 0,
-): LinkDefinitionContinuation {
+): LinkDefinitionUpdate {
   const trimmed = htmlOpenerText(line);
   if (/^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)) {
     // A bare label is a definition only when the next line supplies the destination.
-    return nextLine !== undefined &&
+    if (
+      nextLine !== undefined &&
       isLinkReferenceDestinationLine(nextLine, baseIndent)
-      ? "destination"
-      : null;
+    ) {
+      const nextTrimmed = htmlOpenerText(nextLine);
+      const multiline = multilineLinkTitleAfterDestination(nextTrimmed);
+      if (multiline)
+        return { continuation: "title-open", titleDelimiter: multiline };
+      return { continuation: "destination", titleDelimiter: null };
+    }
+    return { continuation: null, titleDelimiter: null };
   }
   if (
     /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
       trimmed,
     )
   ) {
-    return hasInlineLinkTitle(trimmed) ? null : "title";
+    if (hasInlineLinkTitle(trimmed))
+      return { continuation: null, titleDelimiter: null };
+    const multiline = multilineLinkTitleAfterDestination(trimmed);
+    if (multiline)
+      return { continuation: "title-open", titleDelimiter: multiline };
+    return { continuation: "title", titleDelimiter: null };
   }
-  return null;
+  return { continuation: null, titleDelimiter: null };
 }
 
-type LinkDefinitionContinuation = "destination" | "title" | null;
+type LinkDefinitionContinuation = "destination" | "title" | "title-open" | null;
 
 interface LinkDefinitionState {
   continuation: LinkDefinitionContinuation;
+  titleDelimiter: LinkTitleDelimiter | null;
 }
 
 function createLinkDefinitionState(): LinkDefinitionState {
-  return { continuation: null };
+  return { continuation: null, titleDelimiter: null };
 }
 
 interface TableState {
@@ -528,6 +592,7 @@ function paragraphStateWithTables(
     table.inTable = null;
     table.pendingHeader = null;
     linkDef.continuation = null;
+    linkDef.titleDelimiter = null;
     return paragraphStateForLine(
       line,
       wasPreviousLineParagraph,
@@ -540,18 +605,53 @@ function paragraphStateWithTables(
     if (linkDef.continuation === "destination") {
       if (isLinkReferenceDestinationLine(line, activeIndent)) {
         const trimmed = line.replace(/^[ \t]*/, "");
-        linkDef.continuation = hasInlineLinkTitle(trimmed) ? null : "title";
+        const multiline = multilineLinkTitleAfterDestination(trimmed);
+        if (multiline) {
+          linkDef.continuation = "title-open";
+          linkDef.titleDelimiter = multiline;
+        } else {
+          linkDef.continuation = hasInlineLinkTitle(trimmed) ? null : "title";
+          linkDef.titleDelimiter = null;
+        }
+        table.inTable = null;
+        table.pendingHeader = null;
+        return false;
+      }
+    } else if (linkDef.continuation === "title-open") {
+      if (line.trim() !== "") {
+        if (
+          leadingIndentColumns(line) - activeIndent <= 3 &&
+          linkDef.titleDelimiter !== null &&
+          hasLinkTitleClosingDelimiter(
+            line.replace(/^[ \t]*/, ""),
+            linkDef.titleDelimiter,
+          )
+        ) {
+          linkDef.continuation = null;
+          linkDef.titleDelimiter = null;
+        }
         table.inTable = null;
         table.pendingHeader = null;
         return false;
       }
     } else if (isLinkReferenceTitleLine(line, activeIndent)) {
       linkDef.continuation = null;
+      linkDef.titleDelimiter = null;
       table.inTable = null;
       table.pendingHeader = null;
       return false;
+    } else {
+      const multiline = multilineLinkTitleStart(line, activeIndent);
+      if (multiline) {
+        linkDef.continuation = "title-open";
+        linkDef.titleDelimiter = multiline;
+        table.inTable = null;
+        table.pendingHeader = null;
+        return false;
+      }
     }
     linkDef.continuation = null;
+    linkDef.titleDelimiter = null;
   }
   if (table.inTable !== null) {
     if (
@@ -581,13 +681,12 @@ function paragraphStateWithTables(
     nextLine,
   );
   if (!wasParagraphBefore) {
-    linkDef.continuation = linkDefinitionContinuation(
-      line,
-      nextLine,
-      activeIndent,
-    );
+    const linkUpdate = linkDefinitionUpdate(line, nextLine, activeIndent);
+    linkDef.continuation = linkUpdate.continuation;
+    linkDef.titleDelimiter = linkUpdate.titleDelimiter;
   } else {
     linkDef.continuation = null;
+    linkDef.titleDelimiter = null;
   }
   const columns = tableRowColumnCount(line);
   if (paragraph && columns !== null && isTableDelimiterRow(line) === null) {
@@ -945,6 +1044,24 @@ function firstContentAfterContainerPrefix(
   }
 }
 
+/** Inline code spans stay inside one Markdown block: stop at blank lines or block openers. */
+function continuesInlineCodeBlock(nextLine: string, baseIndent = 0): boolean {
+  if (nextLine.trim() === "") return false;
+  if (leadingIndentColumns(nextLine) - baseIndent >= 4) return true;
+  const trimmed = nextLine.replace(/^[ \t]*/, "");
+  if (/^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|>|<!--)/.test(trimmed)) return false;
+  if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(trimmed)) return false;
+  if (/^(?:=+|-+)[ \t]*$/.test(trimmed)) return false;
+  if (
+    new RegExp(
+      `^</?(?:${HTML_BLOCK_TAGS}|pre|script|style|textarea|details)(?=[\\s>/]|$)`,
+      "i",
+    ).test(trimmed)
+  )
+    return false;
+  return true;
+}
+
 /** Complete CriticMarkup spans blanked (newlines kept), so a delimiter scan does not read review text as Markdown. */
 function maskCriticMarkupSpans(text: string, start = 0): string {
   const pairs: Array<[string, string]> = [
@@ -1150,7 +1267,21 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       while (i + run < text.length && text[i + run] === "`") run++;
       let j = i + run;
       let close = -1;
+      const inlineBaseIndent =
+        listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
       while (j < text.length) {
+        if (text[j] === "\n") {
+          const nextStart = j + 1;
+          const nextEnd = text.indexOf("\n", nextStart);
+          let nextLine = text.slice(
+            nextStart,
+            nextEnd === -1 ? text.length : nextEnd,
+          );
+          if (nextLine.endsWith("\r")) nextLine = nextLine.slice(0, -1);
+          if (!continuesInlineCodeBlock(nextLine, inlineBaseIndent)) break;
+          j++;
+          continue;
+        }
         if (text[j] === "`") {
           let other = 0;
           while (j + other < text.length && text[j + other] === "`") other++;

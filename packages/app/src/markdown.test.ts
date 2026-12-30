@@ -1816,3 +1816,51 @@ describe("splitYamlDocumentMetadata repair 134 escaped backticks and list-contai
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata notifications 56 block-scoped inline code and multiline reference titles", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("does not pair inline code backticks across Markdown blocks", () => {
+    const input = [
+      "Paragraph with an unmatched ` tick.",
+      "",
+      "{>>Root comment with `code` and snippet:",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("Paragraph with an unmatched ` tick.");
+    expect(body).toContain("Root comment with `code` and snippet:");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("tracks a reference title across physical lines", () => {
+    const input = [
+      "[ref]: /url",
+      '  "long',
+      '  title"',
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain('  "long\n  title"');
+    expect(body).toContain("   example\n   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});

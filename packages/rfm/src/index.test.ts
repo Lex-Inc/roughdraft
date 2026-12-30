@@ -3339,3 +3339,70 @@ describe("repair 134 escaped backticks and list-container reference continuation
     expect(updated.match(/^comments:$/gm)).toHaveLength(1);
   });
 });
+
+describe("notifications 56 block-scoped inline code and multiline reference titles", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("does not pair inline code backticks across Markdown blocks", () => {
+    const markdown = [
+      "Paragraph with an unmatched ` tick.",
+      "",
+      "{>>Root comment with `code` and snippet:",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated).toContain("Root comment with `code` and snippet:");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+
+  it("tracks a reference title across physical lines", () => {
+    const markdown = [
+      "[ref]: /url",
+      '  "long',
+      '  title"',
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated).toContain('  "long\n  title"');
+    expect(updated).toContain("   example\n   ~~~");
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+});
