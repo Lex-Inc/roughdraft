@@ -1148,6 +1148,24 @@ describe("splitYamlDocumentMetadata nested comments and HTML block types", () =>
     expect(body).not.toContain("comments:");
   });
 
+  it("masks a multiline comment after a third-level list fence", () => {
+    const input = [
+      "- First",
+      "  - Second",
+      "    - ~~~text",
+      "      example line",
+      "      ~~~",
+      "      {>>Review note:",
+      "~~~<<}{#c2}",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+
   it("keeps a self-closing pre tag out of the raw-HTML state", () => {
     const input = [
       "<pre/>",

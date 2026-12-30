@@ -665,15 +665,16 @@ function updateListContext(
   listIndents: number[],
   line: string,
   allowLazyContinuation = false,
-): void {
-  if (line.trim() === "") return;
+): number {
+  const activeIndent = listIndents[listIndents.length - 1] ?? 0;
+  if (line.trim() === "") return activeIndent;
   const indent = leadingIndentColumns(line);
   if (
     allowLazyContinuation &&
     listIndents.length > 0 &&
     isLazyParagraphContinuation(line, listIndents[listIndents.length - 1]!)
   ) {
-    return;
+    return activeIndent;
   }
   // A setext underline (`Heading` then `-`) is paragraph text, not an empty
   // list item; it must not open a container for following fences.
@@ -681,19 +682,18 @@ function updateListContext(
     allowLazyContinuation &&
     isSetextUnderline(line, listIndents[listIndents.length - 1] ?? 0)
   ) {
-    return;
+    return activeIndent;
   }
   // An ordered list that does not start at 1 cannot interrupt a paragraph in
   // the same container, so its marker is paragraph text and must not open a
   // list container. A dedented marker closes its container instead, and a
   // marker that continues an existing list is a valid sibling item.
-  const activeIndent = listIndents[listIndents.length - 1] ?? 0;
   if (
     allowLazyContinuation &&
     isNonInterruptingOrderedMarker(line) &&
     indent >= activeIndent
   ) {
-    return;
+    return activeIndent;
   }
   while (
     listIndents.length > 0 &&
@@ -702,17 +702,21 @@ function updateListContext(
     listIndents.pop();
   }
   // A thematic break (`- - -`, `* * *`) is not a list marker.
-  if (isThematicBreak(line, activeIndent)) return;
+  if (isThematicBreak(line, activeIndent)) {
+    return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+  }
   const marker = line.match(
     /^([ \t]*)((?:(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))+)/,
   );
-  if (!marker) return;
+  if (!marker) {
+    return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
+  }
   const lead = marker[1] ?? "";
   const markersText = marker[2] ?? "";
   const leadIndent = indentationColumns(lead);
   const base =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
-  if (leadIndent - base > 3) return;
+  if (leadIndent - base > 3) return base;
   // A stacked prefix (`- - item`) opens one container per marker; record each
   // one so continuation fences inherit the innermost content column.
   let prefix = lead;
@@ -739,15 +743,17 @@ function updateListContext(
       activeBase = containerIndent;
     }
   }
+  return base;
 }
 
 function htmlBlockStart(
   line: string,
   listIndents: number[] = [],
   previousLineParagraph = false,
+  markerBase?: number,
   allowMarkers = true,
 ): HtmlBlockState | "done" | null {
-  const prefix = fencePrefixInfo(line, listIndents, allowMarkers);
+  const prefix = fencePrefixInfo(line, listIndents, markerBase, allowMarkers);
   if (!prefix) return null;
   const containerIndent = prefix.inContainer
     ? prefix.containerIndent
@@ -805,6 +811,7 @@ function htmlBlockStart(
 function fencePrefixInfo(
   line: string,
   listIndents: number[],
+  markerBase?: number,
   allowMarkers = true,
 ): { content: string; containerIndent: number; inContainer: boolean } | null {
   const match = allowMarkers
@@ -817,7 +824,8 @@ function fencePrefixInfo(
   const leadIndent = indentationColumns(lead);
   const activeList =
     listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
-  const base = activeList > 0 && leadIndent >= activeList ? activeList : 0;
+  const base =
+    markerBase ?? (activeList > 0 && leadIndent >= activeList ? activeList : 0);
   // A tab expands to the next four-column stop; a tab-indented line is an
   // indented code block, not a fence opener.
   if (leadIndent - base > 3) return null;
@@ -866,9 +874,10 @@ function fencePrefixInfo(
 function matchFenceOpening(
   line: string,
   listIndents: number[] = [],
+  markerBase?: number,
   allowMarkers = true,
 ): FenceState | null {
-  const info = fencePrefixInfo(line, listIndents, allowMarkers);
+  const info = fencePrefixInfo(line, listIndents, markerBase, allowMarkers);
   if (!info) return null;
   const opening = info.content.match(/^(`{3,}|~{3,})(.*)$/);
   if (!opening?.[1]) return null;
@@ -1039,10 +1048,15 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
           isNonInterruptingOrderedMarker(line) &&
           leadingIndentColumns(line) >=
             (listIndents[listIndents.length - 1] ?? 0);
-        updateListContext(listIndents, line, wasPreviousLineParagraph);
+        const commentBase = updateListContext(
+          listIndents,
+          line,
+          wasPreviousLineParagraph,
+        );
         const commentPrefix = fencePrefixInfo(
           line,
           listIndents,
+          commentBase,
           !commentOrderedInterrupt,
         );
         if (
@@ -1076,6 +1090,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         line,
         listIndents,
         wasPreviousLineParagraph,
+        listBase,
         !orderedInterrupt,
       );
       if (startedHtml === "done") {
@@ -1093,7 +1108,12 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         atLineStart = true;
         continue;
       }
-      const opening = matchFenceOpening(line, listIndents, !orderedInterrupt);
+      const opening = matchFenceOpening(
+        line,
+        listIndents,
+        listBase,
+        !orderedInterrupt,
+      );
       if (opening) {
         fence = opening;
         previousLineParagraph = false;
@@ -1293,10 +1313,15 @@ function findYamlEndmatterDelimiterMatches(
               isNonInterruptingOrderedMarker(line) &&
               leadingIndentColumns(line) >=
                 (listIndents[listIndents.length - 1] ?? 0);
-            updateListContext(listIndents, line, wasPreviousLineParagraph);
+            const commentBase = updateListContext(
+              listIndents,
+              line,
+              wasPreviousLineParagraph,
+            );
             const commentPrefix = fencePrefixInfo(
               line,
               listIndents,
+              commentBase,
               !commentOrderedInterrupt,
             );
             if (
@@ -1319,11 +1344,16 @@ function findYamlEndmatterDelimiterMatches(
               isNonInterruptingOrderedMarker(line) &&
               leadingIndentColumns(line) >=
                 (listIndents[listIndents.length - 1] ?? 0);
-            updateListContext(listIndents, line, wasPreviousLineParagraph);
+            const listBase = updateListContext(
+              listIndents,
+              line,
+              wasPreviousLineParagraph,
+            );
             const started = htmlBlockStart(
               line,
               listIndents,
               wasPreviousLineParagraph,
+              listBase,
               !orderedInterrupt,
             );
             if (started === "done") {
@@ -1334,6 +1364,7 @@ function findYamlEndmatterDelimiterMatches(
               const opening = matchFenceOpening(
                 line,
                 listIndents,
+                listBase,
                 !orderedInterrupt,
               );
               if (opening) {
