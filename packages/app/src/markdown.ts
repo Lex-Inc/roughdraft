@@ -623,7 +623,7 @@ function fenceContainerEnded(line: string, fence: FenceState): boolean {
 }
 
 /** Complete CriticMarkup spans blanked (newlines kept), so a delimiter scan does not read review text as Markdown. */
-function maskCriticMarkupSpans(text: string): string {
+function maskCriticMarkupSpans(text: string, start = 0): string {
   const pairs: Array<[string, string]> = [
     ["{>>", "<<}"],
     ["{==", "==}"],
@@ -633,10 +633,12 @@ function maskCriticMarkupSpans(text: string): string {
   ];
   let out: string[] | null = null;
   const masked = new Uint8Array(text.length);
-  let fence: { marker: string; length: number } | null = null;
+  let fence: FenceState | null = null;
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
-  let i = 0;
+  const listIndents: number[] = [];
+  let previousLineParagraph = false;
+  let i = start;
   let atLineStart = true;
   while (i < text.length) {
     if (atLineStart) {
@@ -644,20 +646,25 @@ function maskCriticMarkupSpans(text: string): string {
       const lineEnd = newline === -1 ? text.length : newline;
       const rawLine = text.slice(i, lineEnd);
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      const wasPreviousLineParagraph = previousLineParagraph;
+      previousLineParagraph = isParagraphBlockLine(line);
       if (fence) {
-        const closing = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-        if (
-          closing &&
-          closing[1] &&
-          closing[1][0] === fence.marker &&
-          closing[1].length >= fence.length
-        ) {
+        if (fenceContainerEnded(line, fence)) {
           fence = null;
+        } else if (matchFenceClosing(line, fence)) {
+          fence = null;
+          previousLineParagraph = false;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
+        } else {
+          previousLineParagraph = false;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
         }
-        if (newline === -1) break;
-        i = newline + 1;
-        atLineStart = true;
-        continue;
       }
       if (inHtmlComment) {
         if (line.includes("-->")) inHtmlComment = false;
@@ -695,7 +702,17 @@ function maskCriticMarkupSpans(text: string): string {
         atLineStart = true;
         continue;
       }
-      const startedHtml = htmlBlockStart(line);
+      const orderedInterrupt =
+        wasPreviousLineParagraph &&
+        isNonInterruptingOrderedMarker(line) &&
+        leadingIndentColumns(line) >=
+          (listIndents[listIndents.length - 1] ?? 0);
+      const listBase = updateListContext(
+        listIndents,
+        line,
+        wasPreviousLineParagraph,
+      );
+      const startedHtml = htmlBlockStart(line, listIndents, wasPreviousLineParagraph, !orderedInterrupt);
       if (startedHtml === "done") {
         if (newline === -1) break;
         i = newline + 1;
@@ -709,13 +726,9 @@ function maskCriticMarkupSpans(text: string): string {
         atLineStart = true;
         continue;
       }
-      const opening = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (
-        opening &&
-        opening[1] &&
-        !(opening[1][0] === "`" && (opening[2] ?? "").includes("`"))
-      ) {
-        fence = { marker: opening[1][0] as string, length: opening[1].length };
+      const opening = matchFenceOpening(line, listIndents, !orderedInterrupt);
+      if (opening) {
+        fence = opening;
         if (newline === -1) break;
         i = newline + 1;
         atLineStart = true;
@@ -759,7 +772,14 @@ function maskCriticMarkupSpans(text: string): string {
           const end = close + pair[1].length;
           if (!out) out = text.split("");
           for (let k = i; k < end; k++) {
-            if (out[k] !== "\n") out[k] = " ";
+            if (
+              out[k] !== "\n" &&
+              out[k] !== "\r" &&
+              out[k] !== " " &&
+              out[k] !== "\t"
+            ) {
+              out[k] = " ";
+            }
             masked[k] = 1;
           }
           i = end;
@@ -814,7 +834,7 @@ function findYamlEndmatterDelimiterMatches(
   text: string,
   start = 0,
 ): Array<{ index: number; length: number }> {
-  const scan = maskCriticMarkupSpans(text);
+  const scan = maskCriticMarkupSpans(text, start);
   const matches: Array<{ index: number; length: number }> = [];
   let fence: FenceState | null = null;
   let inHtmlComment = false;

@@ -2630,3 +2630,100 @@ describe("repair 130 CriticMarkup mask indentation, HTML contexts and paragraph 
     expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
   });
 });
+
+describe("repair 130 masker contexts follow-up", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("tracks list-container fences while masking CriticMarkup", () => {
+    const markdown = [
+      "- ~~~text",
+      "  example",
+      "  ~~~",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("c2:");
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+
+  it("does not treat frontmatter block scalars as masking fences", () => {
+    const markdown = [
+      "---",
+      "title: Notes",
+      "example: |",
+      "  ~~~text",
+      "---",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("c2:");
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+
+  it("preserves tab indentation inside a masked multiline comment", () => {
+    const markdown = [
+      "- Item {>>a",
+      "",
+      "\tb",
+      "  c<<}{#c1}",
+      "  ~~~text",
+      "  example",
+      "After.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+      message: "Done.",
+    });
+    expect(updated).toContain("c2:");
+    expect(updated).toContain("by: user");
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+});

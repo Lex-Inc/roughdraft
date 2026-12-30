@@ -1287,3 +1287,68 @@ describe("splitYamlDocumentMetadata repair 130 masker contexts", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata repair 130 masker follow-up", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("tracks list-container fences while masking CriticMarkup", () => {
+    const input = [
+      "- ~~~text",
+      "  example",
+      "  ~~~",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("does not treat frontmatter block scalars as masking fences", () => {
+    const input = [
+      "---",
+      "title: Notes",
+      "example: |",
+      "  ~~~text",
+      "---",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { frontmatter, body, endmatter: parsed } =
+      splitYamlDocumentMetadata(input);
+    expect(frontmatter).toContain("example: |");
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("preserves tab indentation inside a masked multiline comment", () => {
+    const input = [
+      "- Item {>>a",
+      "",
+      "\tb",
+      "  c<<}{#c1}",
+      "  ~~~text",
+      "  example",
+      "After.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+});
