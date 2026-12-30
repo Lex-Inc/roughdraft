@@ -2540,3 +2540,93 @@ describe("repair 129 deferred CriticMarkup and paragraph context", () => {
     expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
   });
 });
+
+describe("repair 130 CriticMarkup mask indentation, HTML contexts and paragraph state", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("preserves the original content column for fully masked list lines", () => {
+    const markdown = [
+      "- Item {>>a",
+      "",
+      "  b",
+      "  c<<}{#c1}",
+      "  ~~~text",
+      "  example",
+      "After.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Please revise.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+
+  it("skips CriticMarkup delimiters inside raw HTML blocks", () => {
+    const markdown = [
+      "<pre>",
+      "{>>",
+      "</pre>",
+      "",
+      "Real {>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Please revise.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(updated).toContain("<pre>\n{>>\n</pre>");
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+
+  it("clears paragraph state when consuming fenced-code lines", () => {
+    const markdown = [
+      "- ~~~text",
+      "  example",
+      "After.",
+      "",
+      "  ~~~",
+      "Unindented content",
+      "  ~~~",
+      "",
+      "  {>>review<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+      message: "Done.",
+    });
+    expect(updated.match(/^comments:/gm)?.length ?? 0).toBe(1);
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+  });
+});

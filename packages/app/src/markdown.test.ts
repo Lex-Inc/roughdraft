@@ -1223,3 +1223,67 @@ describe("splitYamlDocumentMetadata deferred CriticMarkup and paragraph context"
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata repair 130 masker contexts", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("preserves the original content column for fully masked list lines", () => {
+    const input = [
+      "- Item {>>a",
+      "",
+      "  b",
+      "  c<<}{#c1}",
+      "  ~~~text",
+      "  example",
+      "After.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("skips CriticMarkup delimiters inside raw HTML blocks", () => {
+    const input = [
+      "<pre>",
+      "{>>",
+      "</pre>",
+      "",
+      "Real {>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("<pre>\n{>>\n</pre>");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("clears paragraph state when consuming fenced-code lines", () => {
+    const input = [
+      "- ~~~text",
+      "  example",
+      "After.",
+      "",
+      "  ~~~",
+      "Unindented content",
+      "  ~~~",
+      "",
+      "  {>>review<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+});

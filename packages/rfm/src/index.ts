@@ -313,9 +313,11 @@ export function validateRoughdraftMarkdown(
           fence = null;
         } else if (matchFenceClosing(line, fence)) {
           fence = null;
+          previousLineParagraph = false;
           offset = nextLineOffset(markdown, offset);
           continue;
         } else {
+          previousLineParagraph = false;
           offset = nextLineOffset(markdown, offset);
           continue;
         }
@@ -659,9 +661,11 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
           fence = null;
         } else if (matchFenceClosing(line, fence)) {
           fence = null;
+          previousLineParagraph = false;
           offset = nextLineOffset(markdown, offset);
           continue;
         } else {
+          previousLineParagraph = false;
           offset = nextLineOffset(markdown, offset);
           continue;
         }
@@ -1793,6 +1797,8 @@ function maskCriticMarkupSpans(text: string): string {
   let out: string[] | null = null;
   const masked = new Uint8Array(text.length);
   let fence: { marker: string; length: number } | null = null;
+  let inHtmlComment = false;
+  let htmlBlock: HtmlBlockState | null = null;
   let i = 0;
   let atLineStart = true;
   while (i < text.length) {
@@ -1811,6 +1817,56 @@ function maskCriticMarkupSpans(text: string): string {
         ) {
           fence = null;
         }
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      if (inHtmlComment) {
+        if (line.includes("-->")) inHtmlComment = false;
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      if (htmlBlock) {
+        if (htmlBlock.kind === "blank") {
+          if (line.trim() === "") htmlBlock = null;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
+        }
+        if (
+          htmlBlock.containerIndent !== undefined &&
+          line.trim() !== "" &&
+          leadingIndentColumns(line) < htmlBlock.containerIndent
+        ) {
+          htmlBlock = null;
+        } else {
+          if (htmlBlock.end.test(line)) htmlBlock = null;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
+        }
+      }
+      if (htmlOpenerText(line).startsWith("<!--")) {
+        if (!line.includes("-->")) inHtmlComment = true;
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      const startedHtml = htmlBlockStart(line);
+      if (startedHtml === "done") {
+        if (newline === -1) break;
+        i = newline + 1;
+        atLineStart = true;
+        continue;
+      }
+      if (startedHtml) {
+        htmlBlock = startedHtml;
         if (newline === -1) break;
         i = newline + 1;
         atLineStart = true;
@@ -1899,7 +1955,14 @@ function maskCriticMarkupSpans(text: string): string {
       out.slice(scanLine, lineEnd).join("").trim() === ""
     ) {
       for (let k = scanLine; k < lineEnd; k++) {
-        if (masked[k] && out[k] !== "\n") {
+        const original = text[k] as string;
+        if (
+          masked[k] &&
+          out[k] !== "\n" &&
+          original !== " " &&
+          original !== "\t" &&
+          original !== "\r"
+        ) {
           out[k] = "x";
           break;
         }
@@ -1945,8 +2008,10 @@ function findYamlEndmatterDelimiterMatches(
         fence = null;
       } else if (matchFenceClosing(line, fence)) {
         fence = null;
+        previousLineParagraph = false;
         closedFenceLine = true;
       } else {
+        previousLineParagraph = false;
         if (newline === -1) break;
         lineStart = newline + 1;
         continue;
