@@ -1148,3 +1148,34 @@ describe("Markdown rich-text round-trip regressions", () => {
     expect(richTextRoundTrip(input)).toBe(input);
   });
 });
+
+describe("YAML endmatter with a closing delimiter", () => {
+  it("renders the comments and writes the endmatter canonically", () => {
+    const input = [
+      "This is {==highlighted==}{>>comment text<<}{#c1} text.",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: AI",
+      '    at: "2024-01-15T10:30:00.000Z"',
+      "  c2:",
+      "    body: Reply text",
+      "    by: user",
+      '    at: "2024-01-15T10:31:00.000Z"',
+      "    re: c1",
+      "---",
+      "",
+    ].join("\n");
+
+    const { doc, comments, endmatter } = criticMarkdownToEditorState(input);
+    expect(endmatter).toContain("comments:");
+    expect(comments.get("c1")).toMatchObject({ id: "c1", content: "comment text" });
+    expect(comments.get("c2")).toMatchObject({ id: "c2", content: "Reply text", parentCommentId: "c1" });
+
+    const output = editorStateToCriticMarkdown(doc, comments);
+    expect(output).toContain("body: Reply text");
+    expect(output).toContain("re: c1");
+    expect(output.match(/^---$/gm)).toHaveLength(1);
+  });
+});
