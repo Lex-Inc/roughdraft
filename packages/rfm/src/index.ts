@@ -307,7 +307,9 @@ export function validateRoughdraftMarkdown(
     if (isLineStart(markdown, offset)) {
       const line = lineAt(markdown, offset);
       const wasPreviousLineParagraph = previousLineParagraph;
-      previousLineParagraph = isParagraphBlockLine(line);
+      previousLineParagraph =
+        !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
+        isParagraphBlockLine(line);
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -376,6 +378,11 @@ export function validateRoughdraftMarkdown(
         if (!skipLine && !htmlBlock) {
           let htmlCommentLine = false;
           if (htmlOpenerText(line).startsWith("<!--")) {
+            const commentOrderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const commentBase = updateListContext(
               listIndents,
               line,
@@ -385,10 +392,11 @@ export function validateRoughdraftMarkdown(
               line,
               listIndents,
               commentBase,
+              !commentOrderedInterrupt,
             );
             if (
               commentPrefix &&
-              htmlOpenerText(commentPrefix.content).startsWith("<!--")
+              commentPrefix.content.replace(/^[ \t]*/, "").startsWith("<!--")
             ) {
               htmlCommentLine = true;
               if (!line.includes("-->")) {
@@ -655,7 +663,9 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
     if (isLineStart(markdown, offset)) {
       const line = lineAt(markdown, offset);
       const wasPreviousLineParagraph = previousLineParagraph;
-      previousLineParagraph = isParagraphBlockLine(line);
+      previousLineParagraph =
+        !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
+        isParagraphBlockLine(line);
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -724,6 +734,11 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
         if (!skipLine && !htmlBlock) {
           let htmlCommentLine = false;
           if (htmlOpenerText(line).startsWith("<!--")) {
+            const commentOrderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const commentBase = updateListContext(
               listIndents,
               line,
@@ -733,10 +748,11 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
               line,
               listIndents,
               commentBase,
+              !commentOrderedInterrupt,
             );
             if (
               commentPrefix &&
-              htmlOpenerText(commentPrefix.content).startsWith("<!--")
+              commentPrefix.content.replace(/^[ \t]*/, "").startsWith("<!--")
             ) {
               htmlCommentLine = true;
               if (!line.includes("-->")) {
@@ -1464,8 +1480,8 @@ type HtmlBlockState =
   | { kind: "blank"; containerIndent?: number }
   | { kind: "until"; end: RegExp; close: string; containerIndent?: number };
 
-function isThematicBreak(line: string): boolean {
-  if (leadingIndentColumns(line) > 3) return false;
+function isThematicBreak(line: string, baseIndent = 0): boolean {
+  if (leadingIndentColumns(line) - baseIndent > 3) return false;
   const trimmed = line.replace(/^[ \t]*/, "");
   return /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(trimmed);
 }
@@ -1476,7 +1492,7 @@ function isLazyParagraphContinuation(
 ): boolean {
   if (line.trim() === "") return false;
   if (leadingIndentColumns(line) >= activeIndent) return false;
-  if (isThematicBreak(line)) return false;
+  if (isThematicBreak(line, activeIndent)) return false;
   const trimmed = line.replace(/^[ \t]*/, "");
   if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
@@ -1535,7 +1551,7 @@ function isNonInterruptingOrderedMarker(line: string): boolean {
 function isSetextUnderline(line: string): boolean {
   if (leadingIndentColumns(line) > 3) return false;
   const trimmed = line.replace(/^[ \t]*/, "");
-  return /^-+[ \t]*$/.test(trimmed);
+  return /^(?:=+|-+)[ \t]*$/.test(trimmed);
 }
 
 function updateListContext(
@@ -1578,7 +1594,7 @@ function updateListContext(
   }
   // A thematic break (`- - -`, `* * *`) is not a list marker; it must not
   // open a list container for fences that follow.
-  if (isThematicBreak(line)) {
+  if (isThematicBreak(line, activeIndent)) {
     return listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
   }
   const marker = line.match(
@@ -1800,6 +1816,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   const listIndents: number[] = [];
+  let htmlCommentContainerIndent: number | undefined;
   let previousLineParagraph = false;
   let i = start;
   let atLineStart = true;
@@ -1810,7 +1827,9 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       const rawLine = text.slice(i, lineEnd);
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
       const wasPreviousLineParagraph = previousLineParagraph;
-      previousLineParagraph = isParagraphBlockLine(line);
+      previousLineParagraph =
+        !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
+        isParagraphBlockLine(line);
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
           fence = null;
@@ -1830,21 +1849,42 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         }
       }
       if (inHtmlComment) {
-        if (line.includes("-->")) inHtmlComment = false;
-        if (newline === -1) break;
-        i = newline + 1;
-        atLineStart = true;
-        continue;
-      }
-      if (htmlBlock) {
-        if (htmlBlock.kind === "blank") {
-          if (line.trim() === "") htmlBlock = null;
+        if (
+          htmlCommentContainerIndent !== undefined &&
+          line.trim() !== "" &&
+          leadingIndentColumns(line) < htmlCommentContainerIndent
+        ) {
+          inHtmlComment = false;
+          htmlCommentContainerIndent = undefined;
+        } else {
+          if (line.includes("-->")) {
+            inHtmlComment = false;
+            htmlCommentContainerIndent = undefined;
+          }
+          previousLineParagraph = false;
           if (newline === -1) break;
           i = newline + 1;
           atLineStart = true;
           continue;
         }
-        if (
+      }
+      if (htmlBlock) {
+        if (htmlBlock.kind === "blank") {
+          if (
+            htmlBlock.containerIndent !== undefined &&
+            line.trim() !== "" &&
+            leadingIndentColumns(line) < htmlBlock.containerIndent
+          ) {
+            htmlBlock = null;
+          } else {
+            if (line.trim() === "") htmlBlock = null;
+            previousLineParagraph = false;
+            if (newline === -1) break;
+            i = newline + 1;
+            atLineStart = true;
+            continue;
+          }
+        } else if (
           htmlBlock.containerIndent !== undefined &&
           line.trim() !== "" &&
           leadingIndentColumns(line) < htmlBlock.containerIndent
@@ -1852,6 +1892,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
           htmlBlock = null;
         } else {
           if (htmlBlock.end.test(line)) htmlBlock = null;
+          previousLineParagraph = false;
           if (newline === -1) break;
           i = newline + 1;
           atLineStart = true;
@@ -1859,17 +1900,33 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         }
       }
       if (htmlOpenerText(line).startsWith("<!--")) {
+        const commentOrderedInterrupt =
+          wasPreviousLineParagraph &&
+          isNonInterruptingOrderedMarker(line) &&
+          leadingIndentColumns(line) >=
+            (listIndents[listIndents.length - 1] ?? 0);
         const commentBase = updateListContext(
           listIndents,
           line,
           wasPreviousLineParagraph,
         );
-        const commentPrefix = fencePrefixInfo(line, listIndents, commentBase);
+        const commentPrefix = fencePrefixInfo(
+          line,
+          listIndents,
+          commentBase,
+          !commentOrderedInterrupt,
+        );
         if (
           commentPrefix &&
-          htmlOpenerText(commentPrefix.content).startsWith("<!--")
+          commentPrefix.content.replace(/^[ \t]*/, "").startsWith("<!--")
         ) {
-          if (!line.includes("-->")) inHtmlComment = true;
+          if (!line.includes("-->")) {
+            inHtmlComment = true;
+            htmlCommentContainerIndent = commentPrefix.inContainer
+              ? commentPrefix.containerIndent
+              : undefined;
+          }
+          previousLineParagraph = false;
           if (newline === -1) break;
           i = newline + 1;
           atLineStart = true;
@@ -1894,6 +1951,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         !orderedInterrupt,
       );
       if (startedHtml === "done") {
+        previousLineParagraph = false;
         if (newline === -1) break;
         i = newline + 1;
         atLineStart = true;
@@ -1901,6 +1959,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       }
       if (startedHtml) {
         htmlBlock = startedHtml;
+        previousLineParagraph = false;
         if (newline === -1) break;
         i = newline + 1;
         atLineStart = true;
@@ -1914,6 +1973,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       );
       if (opening) {
         fence = opening;
+        previousLineParagraph = false;
         if (newline === -1) break;
         i = newline + 1;
         atLineStart = true;
@@ -2041,7 +2101,9 @@ function findYamlEndmatterDelimiterMatches(
     const rawLine = scan.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const wasPreviousLineParagraph = previousLineParagraph;
-    previousLineParagraph = isParagraphBlockLine(line);
+    previousLineParagraph =
+      !(wasPreviousLineParagraph && isSetextUnderline(line)) &&
+      isParagraphBlockLine(line);
 
     let closedFenceLine = false;
     if (fence) {
@@ -2118,6 +2180,11 @@ function findYamlEndmatterDelimiterMatches(
         if (!skipLine && !htmlBlock) {
           let htmlCommentLine = false;
           if (htmlOpenerText(line).startsWith("<!--")) {
+            const commentOrderedInterrupt =
+              wasPreviousLineParagraph &&
+              isNonInterruptingOrderedMarker(line) &&
+              leadingIndentColumns(line) >=
+                (listIndents[listIndents.length - 1] ?? 0);
             const commentBase = updateListContext(
               listIndents,
               line,
@@ -2127,10 +2194,11 @@ function findYamlEndmatterDelimiterMatches(
               line,
               listIndents,
               commentBase,
+              !commentOrderedInterrupt,
             );
             if (
               commentPrefix &&
-              htmlOpenerText(commentPrefix.content).startsWith("<!--")
+              commentPrefix.content.replace(/^[ \t]*/, "").startsWith("<!--")
             ) {
               htmlCommentLine = true;
               if (!line.includes("-->")) {

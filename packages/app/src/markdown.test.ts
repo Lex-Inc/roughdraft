@@ -1382,3 +1382,98 @@ describe("splitYamlDocumentMetadata repair 130 masker follow-up", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata deferred Codex P2 fixes", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("ends paragraph context after a setext equals underline", () => {
+    const input = [
+      "Heading",
+      "===",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("2. ~~~text");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("measures a thematic break relative to the active list container", () => {
+    const input = [
+      "- Parent",
+      "  - Child",
+      "    * * *",
+      "      ~~~text",
+      "    at the item content column",
+      "      ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("Please revisit");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("applies ordered interruption checks to HTML-comment prefixes", () => {
+    const input = [
+      "Paragraph",
+      "2. <!--",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "   -->",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("Needs source");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("honors HTML container exits in the masking prepass", () => {
+    const input = [
+      "- <div>",
+      "  </div>",
+      "{>>Root review",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("clears paragraph state for consumed HTML lines in the masker", () => {
+    const input = [
+      "<?php ?>",
+      "<span>",
+      "~~~text",
+      "</span>",
+      "",
+      "{>>Root review",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).not.toContain("comments:");
+  });
+});

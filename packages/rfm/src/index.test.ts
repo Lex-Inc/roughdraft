@@ -2794,3 +2794,145 @@ describe("repair 130 masker contexts follow-up", () => {
     expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
   });
 });
+
+describe("deferred Codex P2 masker and paragraph context fixes", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("ends paragraph context after a setext equals underline", () => {
+    const markdown = [
+      "Heading",
+      "===",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(expect.arrayContaining(["c1", "c2"]));
+  });
+
+  it("measures a thematic break relative to the active list container", () => {
+    const markdown = [
+      "- Parent",
+      "  - Child",
+      "    * * *",
+      "      ~~~text",
+      "    at the item content column",
+      "      ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(expect.arrayContaining(["c1", "c2"]));
+  });
+
+  it("applies ordered interruption checks to HTML-comment prefixes", () => {
+    const markdown = [
+      "Paragraph",
+      "2. <!--",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "   -->",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(expect.arrayContaining(["c1", "c2"]));
+  });
+
+  it("honors HTML container exits in the masking prepass", () => {
+    const markdown = [
+      "- <div>",
+      "  </div>",
+      "{>>Root review",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+
+  it("clears paragraph state for consumed HTML lines in the masker", () => {
+    const markdown = [
+      "<?php ?>",
+      "<span>",
+      "~~~text",
+      "</span>",
+      "",
+      "{>>Root review",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+});
