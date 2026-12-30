@@ -1541,11 +1541,21 @@ function htmlOpenerText(line: string): string {
   return rest.replace(/^[ \t]*/, "");
 }
 
+function isLinkReferenceDefinitionLine(line: string): boolean {
+  const trimmed = htmlOpenerText(line);
+  return (
+    /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
+      trimmed,
+    ) || /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)
+  );
+}
+
 function isParagraphBlockLine(line: string): boolean {
   if (line.trim() === "") return false;
   if (isThematicBreak(line)) return false;
   const trimmed = htmlOpenerText(line);
   if (trimmed === "") return false;
+  if (isLinkReferenceDefinitionLine(line)) return false;
   if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
   if (/^<!--/.test(trimmed)) return false;
@@ -1590,6 +1600,10 @@ function paragraphStateForLine(
   ) {
     // A fresh four-column indented line starts an indented code block.
     return false;
+  }
+  if (wasPreviousLineParagraph && isLinkReferenceDefinitionLine(line)) {
+    // A link reference definition cannot interrupt a paragraph.
+    return true;
   }
   return isParagraphBlockLine(line);
 }
@@ -2092,38 +2106,21 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
     atLineStart = i > 0 && text[i - 1] === "\n";
   }
   if (!out) return text;
-  // A span that covered a whole line still forms a paragraph line: keep that line opaque but nonblank.
+  // A leading span still forms a paragraph line: keep its original context opaque but nonblank.
   let scanLine = 0;
   while (scanLine < out.length) {
     const newline = out.indexOf("\n", scanLine);
     const lineEnd = newline === -1 ? out.length : newline;
-    let hasContent = false;
-    let hasMasked = false;
+    let firstContent = -1;
     for (let k = scanLine; k < lineEnd; k++) {
       const ch = text[k] as string;
       if (ch !== " " && ch !== "\t" && ch !== "\r") {
-        hasContent = true;
-        if (masked[k]) hasMasked = true;
+        firstContent = k;
+        break;
       }
     }
-    if (
-      hasContent &&
-      hasMasked &&
-      out.slice(scanLine, lineEnd).join("").trim() === ""
-    ) {
-      for (let k = scanLine; k < lineEnd; k++) {
-        const original = text[k] as string;
-        if (
-          masked[k] &&
-          out[k] !== "\n" &&
-          original !== " " &&
-          original !== "\t" &&
-          original !== "\r"
-        ) {
-          out[k] = "x";
-          break;
-        }
-      }
+    if (firstContent !== -1 && masked[firstContent]) {
+      out[firstContent] = "x";
     }
     if (newline === -1) break;
     scanLine = newline + 1;

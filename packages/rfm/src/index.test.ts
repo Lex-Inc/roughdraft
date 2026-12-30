@@ -3027,3 +3027,65 @@ describe("Codex P2 follow-up regressions", () => {
     assertIndexedAndReplyable(markdown);
   });
 });
+
+describe("notifications 54 link definitions and partially masked leading spans", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("excludes a link reference definition from paragraph state", () => {
+    const markdown = [
+      "[ref]: /url",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("[ref]: /url\n2. ~~~text\n   example\n   ~~~");
+  });
+
+  it("preserves paragraph context for a partially masked leading span", () => {
+    const markdown = [
+      "{==Intro==} text",
+      "2. ~~~text",
+      "   continuation",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).not.toContain("   ~~~");
+    expect(updated).toContain("{==Intro==} text\n2. ~~~text\n   continuation");
+  });
+});

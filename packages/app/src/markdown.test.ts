@@ -1571,3 +1571,55 @@ describe("splitYamlDocumentMetadata Codex P2 follow-up regressions", () => {
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata notifications 54 link definitions and partially masked leading spans", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("excludes a link reference definition from paragraph state", () => {
+    const input = [
+      "[ref]: /url",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("[ref]: /url");
+    expect(body).toContain("2. ~~~text");
+    expect(body).toContain("   example");
+    expect(body).toContain("   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("preserves paragraph context for a partially masked leading span", () => {
+    const input = [
+      "{==Intro==} text",
+      "2. ~~~text",
+      "   continuation",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("{==Intro==} text");
+    expect(body).toContain("2. ~~~text");
+    expect(body).toContain("   continuation");
+    expect(body).not.toContain("   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});
