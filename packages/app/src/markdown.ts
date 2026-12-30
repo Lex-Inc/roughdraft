@@ -712,7 +712,12 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         line,
         wasPreviousLineParagraph,
       );
-      const startedHtml = htmlBlockStart(line, listIndents, wasPreviousLineParagraph, !orderedInterrupt);
+      const startedHtml = htmlBlockStart(
+        line,
+        listIndents,
+        wasPreviousLineParagraph,
+        !orderedInterrupt,
+      );
       if (startedHtml === "done") {
         if (newline === -1) break;
         i = newline + 1;

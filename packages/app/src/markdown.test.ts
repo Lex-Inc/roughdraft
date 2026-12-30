@@ -1328,8 +1328,11 @@ describe("splitYamlDocumentMetadata repair 130 masker follow-up", () => {
       "",
       ...endmatter,
     ].join("\n");
-    const { frontmatter, body, endmatter: parsed } =
-      splitYamlDocumentMetadata(input);
+    const {
+      frontmatter,
+      body,
+      endmatter: parsed,
+    } = splitYamlDocumentMetadata(input);
     expect(frontmatter).toContain("example: |");
     expect(parsed).toContain("c1:");
     expect(body).not.toContain("comments:");

@@ -1875,7 +1875,13 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         line,
         wasPreviousLineParagraph,
       );
-      const startedHtml = htmlBlockStart(line, listIndents, wasPreviousLineParagraph, listBase, !orderedInterrupt);
+      const startedHtml = htmlBlockStart(
+        line,
+        listIndents,
+        wasPreviousLineParagraph,
+        listBase,
+        !orderedInterrupt,
+      );
       if (startedHtml === "done") {
         if (newline === -1) break;
         i = newline + 1;
@@ -1889,7 +1895,12 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         atLineStart = true;
         continue;
       }
-      const opening = matchFenceOpening(line, listIndents, listBase, !orderedInterrupt);
+      const opening = matchFenceOpening(
+        line,
+        listIndents,
+        listBase,
+        !orderedInterrupt,
+      );
       if (opening) {
         fence = opening;
         if (newline === -1) break;
