@@ -1859,11 +1859,22 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         }
       }
       if (htmlOpenerText(line).startsWith("<!--")) {
-        if (!line.includes("-->")) inHtmlComment = true;
-        if (newline === -1) break;
-        i = newline + 1;
-        atLineStart = true;
-        continue;
+        const commentBase = updateListContext(
+          listIndents,
+          line,
+          wasPreviousLineParagraph,
+        );
+        const commentPrefix = fencePrefixInfo(line, listIndents, commentBase);
+        if (
+          commentPrefix &&
+          htmlOpenerText(commentPrefix.content).startsWith("<!--")
+        ) {
+          if (!line.includes("-->")) inHtmlComment = true;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
+        }
       }
       const orderedInterrupt =
         wasPreviousLineParagraph &&
@@ -2011,6 +2022,7 @@ function findYamlEndmatterDelimiterMatches(
   matches: Array<{ index: number; length: number }>;
   openFence: FenceState | null;
   openHtmlComment: boolean;
+  openHtmlCommentContainerIndent: number | undefined;
   openHtmlBlock: HtmlBlockState | null;
 } {
   const scan = maskCriticMarkupSpans(text, start);
@@ -2190,6 +2202,9 @@ function findYamlEndmatterDelimiterMatches(
     matches,
     openFence: fence,
     openHtmlComment: inHtmlComment,
+    openHtmlCommentContainerIndent: inHtmlComment
+      ? htmlCommentContainerIndent
+      : undefined,
     openHtmlBlock: htmlBlock,
   };
 }
@@ -2373,15 +2388,24 @@ function writeRoughdraftEndmatter(
   }
 
   let closing = "";
-  const { openFence, openHtmlComment, openHtmlBlock } =
-    findYamlEndmatterDelimiterMatches(body, findYamlFrontmatterBodyStart(body));
+  const {
+    openFence,
+    openHtmlComment,
+    openHtmlCommentContainerIndent,
+    openHtmlBlock,
+  } = findYamlEndmatterDelimiterMatches(
+    body,
+    findYamlFrontmatterBodyStart(body),
+  );
   if (openFence) {
     const indent = " ".repeat(openFence.containerIndent ?? 0);
     closing = `${indent}${openFence.marker.repeat(openFence.length)}\n`;
   } else if (openHtmlComment) {
-    closing = "-->\n";
+    const indent = " ".repeat(openHtmlCommentContainerIndent ?? 0);
+    closing = `${indent}-->\n`;
   } else if (openHtmlBlock?.kind === "until") {
-    closing = `${openHtmlBlock.close}\n`;
+    const indent = " ".repeat(openHtmlBlock.containerIndent ?? 0);
+    closing = `${indent}${openHtmlBlock.close}\n`;
   }
 
   return `${body}${closing}\n---\n${stringifyYaml(data)}`;

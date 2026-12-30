@@ -696,11 +696,18 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         }
       }
       if (htmlOpenerText(line).startsWith("<!--")) {
-        if (!line.includes("-->")) inHtmlComment = true;
-        if (newline === -1) break;
-        i = newline + 1;
-        atLineStart = true;
-        continue;
+        updateListContext(listIndents, line, wasPreviousLineParagraph);
+        const commentPrefix = fencePrefixInfo(line, listIndents);
+        if (
+          commentPrefix &&
+          htmlOpenerText(commentPrefix.content).startsWith("<!--")
+        ) {
+          if (!line.includes("-->")) inHtmlComment = true;
+          if (newline === -1) break;
+          i = newline + 1;
+          atLineStart = true;
+          continue;
+        }
       }
       const orderedInterrupt =
         wasPreviousLineParagraph &&

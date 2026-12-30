@@ -1288,6 +1288,33 @@ describe("splitYamlDocumentMetadata repair 130 masker contexts", () => {
   });
 });
 
+describe("splitYamlDocumentMetadata notifications pass 52 masker", () => {
+  it("rejects indented-code HTML openers before masking CriticMarkup", () => {
+    const input = [
+      "Intro.",
+      "",
+      "    <!--",
+      "example line",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      "---",
+      "comments:",
+      "  c1:",
+      "    by: user",
+      '    at: "2026-04-28T12:00:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    const { body, endmatter } = splitYamlDocumentMetadata(input);
+    expect(endmatter).toContain("comments:");
+    expect(endmatter).toContain("c1:");
+    expect(body).toContain("    <!--");
+    expect(body).not.toContain("comments:");
+  });
+});
+
 describe("splitYamlDocumentMetadata repair 130 masker follow-up", () => {
   const endmatter = [
     "---",

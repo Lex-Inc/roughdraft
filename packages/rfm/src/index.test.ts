@@ -1286,6 +1286,73 @@ describe("YAML endmatter after a thematic break before an indented fence", () =>
   });
 });
 
+describe("notifications pass 52 masker and HTML closer indentation", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("rejects indented-code HTML openers in the masking pass", () => {
+    const markdown = [
+      "Intro.",
+      "",
+      "    <!--",
+      "example line",
+      "",
+      "{>>Root",
+      "~~~<<}{#c1}",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Done.",
+    });
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(
+      extractRoughdraftReviewIndex(updated).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+  });
+
+  it("indents generated HTML comment closers to their enclosing list", () => {
+    const markdown = ["- <!--", "  unfinished comment"].join("\n");
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).toContain("- <!--\n  unfinished comment\n  -->\n\n---\n");
+    expect(updated).not.toContain("\n-->\n");
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+
+  it("indents generated raw HTML closers to their enclosing list", () => {
+    const markdown = ["- <pre>", "  unfinished block"].join("\n");
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Overall note.",
+      author: "user",
+      at: "2026-04-28T12:05:00.000Z",
+    });
+    expect(updated).toContain("- <pre>\n  unfinished block\n  </pre>\n\n---\n");
+    expect(updated).not.toContain("\n</pre>\n");
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+  });
+});
+
 describe("YAML endmatter appended after an open HTML context", () => {
   it("closes an EOF-terminated HTML comment before appending new endmatter", () => {
     const markdown = ["# Doc", "", "<!--", "unfinished comment"].join("\n");
