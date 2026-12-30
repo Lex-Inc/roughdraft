@@ -1688,4 +1688,64 @@ describe("splitYamlDocumentMetadata repair 133 table, list-prefix masker and bar
     expect(body).not.toContain("   ~~~");
     expect(body).not.toContain("comments:");
   });
+
+  it("keeps multiline reference definition destinations out of paragraph state", () => {
+    const input = [
+      "[ref]:",
+      "  /url",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("[ref]:\n  /url\n2. ~~~text\n   example\n   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("keeps next-line reference definition titles out of paragraph state", () => {
+    const input = [
+      "[ref]:",
+      "  /url",
+      '  "Title"',
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain(
+      '[ref]:\n  /url\n  "Title"\n2. ~~~text\n   example\n   ~~~',
+    );
+    expect(body).not.toContain("comments:");
+  });
+
+  it("ignores escaped pipes when counting table header columns", () => {
+    const input = [
+      "| A \\| B | C |",
+      "| --- | --- |",
+      "| a | b |",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain(
+      "| A \\| B | C |\n| --- | --- |\n| a | b |\n2. ~~~text\n   example\n   ~~~",
+    );
+    expect(body).not.toContain("comments:");
+  });
 });

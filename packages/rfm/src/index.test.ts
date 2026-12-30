@@ -3185,4 +3185,90 @@ describe("repair 133 table, list-prefix masker and bare-label regressions", () =
     );
     expect(updated).not.toContain("   ~~~");
   });
+
+  it("keeps multiline reference definition destinations out of paragraph state", () => {
+    const markdown = [
+      "[ref]:",
+      "  /url",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("[ref]:\n  /url\n2. ~~~text\n   example\n   ~~~");
+  });
+
+  it("keeps next-line reference definition titles out of paragraph state", () => {
+    const markdown = [
+      "[ref]:",
+      "  /url",
+      '  "Title"',
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c2",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated).toContain(
+      '[ref]:\n  /url\n  "Title"\n2. ~~~text\n   example\n   ~~~',
+    );
+    expect(updated).not.toContain("   ~~~\n\n---\ncomments:");
+  });
+
+  it("ignores escaped pipes when counting table header columns", () => {
+    const markdown = [
+      "| A \\| B | C |",
+      "| --- | --- |",
+      "| a | b |",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain(
+      "| A \\| B | C |\n| --- | --- |\n| a | b |\n2. ~~~text\n   example\n   ~~~",
+    );
+  });
 });

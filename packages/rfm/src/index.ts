@@ -300,6 +300,7 @@ export function validateRoughdraftMarkdown(
   const listIndents: number[] = [];
   let previousLineParagraph = false;
   const tableState = createTableState();
+  const linkDefState = createLinkDefinitionState();
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   let htmlCommentContainerIndent: number | undefined;
@@ -313,6 +314,7 @@ export function validateRoughdraftMarkdown(
         listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
       previousLineParagraph = paragraphStateWithTables(
         tableState,
+        linkDefState,
         line,
         wasPreviousLineParagraph,
         activeIndent,
@@ -665,6 +667,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
   const listIndents: number[] = [];
   let previousLineParagraph = false;
   const tableState = createTableState();
+  const linkDefState = createLinkDefinitionState();
   let inHtmlComment = false;
   let htmlBlock: HtmlBlockState | null = null;
   let htmlCommentContainerIndent: number | undefined;
@@ -678,6 +681,7 @@ export function extractRoughdraftReviewIndex(markdown: string): RfmReviewIndex {
         listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
       previousLineParagraph = paragraphStateWithTables(
         tableState,
+        linkDefState,
         line,
         wasPreviousLineParagraph,
         activeIndent,
@@ -1584,10 +1588,33 @@ function lineAfter(text: string, newline: number): string | undefined {
   return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
 }
 
+function splitTableRowCells(line: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let backslashes = 0;
+  for (const ch of line) {
+    if (ch === "|") {
+      if (backslashes % 2 === 1) {
+        current += ch;
+      } else {
+        cells.push(current);
+        current = "";
+      }
+      backslashes = 0;
+      continue;
+    }
+    if (ch === "\\") backslashes += 1;
+    else backslashes = 0;
+    current += ch;
+  }
+  cells.push(current);
+  return cells;
+}
+
 function tableRowColumnCount(line: string): number | null {
   const trimmed = htmlOpenerText(line).trim();
   if (!trimmed || !trimmed.includes("|")) return null;
-  const cells = trimmed.split("|").map((cell) => cell.trim());
+  const cells = splitTableRowCells(trimmed).map((cell) => cell.trim());
   if (cells.length > 0 && cells[0] === "") cells.shift();
   if (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
   return cells.length > 0 ? cells.length : null;
@@ -1596,12 +1623,67 @@ function tableRowColumnCount(line: string): number | null {
 function isTableDelimiterRow(line: string): number | null {
   const trimmed = htmlOpenerText(line).trim();
   if (!trimmed.includes("|")) return null;
-  const cells = trimmed.split("|").map((cell) => cell.trim());
+  const cells = splitTableRowCells(trimmed).map((cell) => cell.trim());
   if (cells.length > 0 && cells[0] === "") cells.shift();
   if (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
   if (cells.length === 0) return null;
   if (!cells.every((cell) => /^:?-{1,}:?$/.test(cell))) return null;
   return cells.length;
+}
+
+function isLinkReferenceDestinationLine(line: string): boolean {
+  if (line.trim() === "" || leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(trimmed)) return false;
+  if (/^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|>|<!--)/.test(trimmed)) return false;
+  return /^(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
+    trimmed,
+  );
+}
+
+function isLinkReferenceTitleLine(line: string): boolean {
+  if (leadingIndentColumns(line) > 3) return false;
+  const trimmed = line.replace(/^[ \t]*/, "");
+  return /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/.test(
+    trimmed,
+  );
+}
+
+function hasInlineLinkTitle(trimmed: string): boolean {
+  return /[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/.test(
+    trimmed,
+  );
+}
+
+function linkDefinitionContinuation(
+  line: string,
+  nextLine: string | undefined,
+): LinkDefinitionContinuation {
+  const trimmed = htmlOpenerText(line);
+  if (/^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)) {
+    // A bare label is a definition only when the next line supplies the destination.
+    return nextLine !== undefined && isLinkReferenceDestinationLine(nextLine)
+      ? "destination"
+      : null;
+  }
+  if (
+    /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
+      trimmed,
+    )
+  ) {
+    return hasInlineLinkTitle(trimmed) ? null : "title";
+  }
+  return null;
+}
+
+type LinkDefinitionContinuation = "destination" | "title" | null;
+
+interface LinkDefinitionState {
+  continuation: LinkDefinitionContinuation;
+}
+
+function createLinkDefinitionState(): LinkDefinitionState {
+  return { continuation: null };
 }
 
 interface TableState {
@@ -1615,6 +1697,7 @@ function createTableState(): TableState {
 
 function paragraphStateWithTables(
   table: TableState,
+  linkDef: LinkDefinitionState,
   line: string,
   wasPreviousLineParagraph: boolean,
   activeIndent: number,
@@ -1624,12 +1707,31 @@ function paragraphStateWithTables(
   if (inBlock) {
     table.inTable = null;
     table.pendingHeader = null;
+    linkDef.continuation = null;
     return paragraphStateForLine(
       line,
       wasPreviousLineParagraph,
       activeIndent,
       nextLine,
     );
+  }
+  const wasParagraphBefore = wasPreviousLineParagraph;
+  if (linkDef.continuation !== null) {
+    if (linkDef.continuation === "destination") {
+      if (isLinkReferenceDestinationLine(line)) {
+        const trimmed = line.replace(/^[ \t]*/, "");
+        linkDef.continuation = hasInlineLinkTitle(trimmed) ? null : "title";
+        table.inTable = null;
+        table.pendingHeader = null;
+        return false;
+      }
+    } else if (isLinkReferenceTitleLine(line)) {
+      linkDef.continuation = null;
+      table.inTable = null;
+      table.pendingHeader = null;
+      return false;
+    }
+    linkDef.continuation = null;
   }
   if (table.inTable !== null) {
     if (
@@ -1658,6 +1760,11 @@ function paragraphStateWithTables(
     activeIndent,
     nextLine,
   );
+  if (!wasParagraphBefore) {
+    linkDef.continuation = linkDefinitionContinuation(line, nextLine);
+  } else {
+    linkDef.continuation = null;
+  }
   const columns = tableRowColumnCount(line);
   if (paragraph && columns !== null && isTableDelimiterRow(line) === null) {
     table.pendingHeader = columns;
@@ -2029,6 +2136,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
   let htmlCommentContainerIndent: number | undefined;
   let previousLineParagraph = false;
   const tableState = createTableState();
+  const linkDefState = createLinkDefinitionState();
   let i = start;
   let atLineStart = true;
   while (i < text.length) {
@@ -2043,6 +2151,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
         listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
       previousLineParagraph = paragraphStateWithTables(
         tableState,
+        linkDefState,
         line,
         wasPreviousLineParagraph,
         activeIndent,
@@ -2294,6 +2403,7 @@ function findYamlEndmatterDelimiterMatches(
   let lineStart = start;
   let previousLineParagraph = false;
   const tableState = createTableState();
+  const linkDefState = createLinkDefinitionState();
 
   while (lineStart <= scan.length) {
     const newline = scan.indexOf("\n", lineStart);
@@ -2306,6 +2416,7 @@ function findYamlEndmatterDelimiterMatches(
       listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
     previousLineParagraph = paragraphStateWithTables(
       tableState,
+      linkDefState,
       line,
       wasPreviousLineParagraph,
       activeIndent,
