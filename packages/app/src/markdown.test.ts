@@ -1623,3 +1623,69 @@ describe("splitYamlDocumentMetadata notifications 54 link definitions and partia
     expect(body).not.toContain("comments:");
   });
 });
+
+describe("splitYamlDocumentMetadata repair 133 table, list-prefix masker and bare-label regressions", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    body: Overall note.",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("treats a table row as non-paragraph before an ordered list fence", () => {
+    const input = [
+      "| Name | Value |",
+      "| --- | --- |",
+      "| a | b |",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("| a | b |\n2. ~~~text\n   example\n   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("preserves masked item content after a list marker", () => {
+    const input = [
+      "- {==Item==}",
+      "  2. ~~~text",
+      "     continuation",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain("- {==Item==}\n  2. ~~~text\n     continuation");
+    expect(body).not.toContain("     ~~~");
+    expect(body).not.toContain("comments:");
+  });
+
+  it("requires a destination before treating a bare label as a link definition", () => {
+    const input = [
+      "[ref]:",
+      "2. ~~~text",
+      "   {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    const { body, endmatter: parsed } = splitYamlDocumentMetadata(input);
+    expect(parsed).toContain("c1:");
+    expect(body).toContain(
+      "[ref]:\n2. ~~~text\n   {==this==}{>>Needs source<<}{#c1}.",
+    );
+    expect(body).not.toContain("   ~~~");
+    expect(body).not.toContain("comments:");
+  });
+});

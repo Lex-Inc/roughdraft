@@ -3089,3 +3089,100 @@ describe("notifications 54 link definitions and partially masked leading spans",
     expect(updated).toContain("{==Intro==} text\n2. ~~~text\n   continuation");
   });
 });
+
+describe("repair 133 table, list-prefix masker and bare-label regressions", () => {
+  const endmatter = [
+    "---",
+    "comments:",
+    "  c1:",
+    "    by: user",
+    '    at: "2026-04-28T12:00:00.000Z"',
+    "---",
+    "",
+  ];
+
+  it("treats a table row as non-paragraph before an ordered list fence", () => {
+    const markdown = [
+      "| Name | Value |",
+      "| --- | --- |",
+      "| a | b |",
+      "2. ~~~text",
+      "   example",
+      "   ~~~",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("| a | b |\n2. ~~~text\n   example\n   ~~~");
+  });
+
+  it("preserves masked item content after a list marker", () => {
+    const markdown = [
+      "- {==Item==}",
+      "  2. ~~~text",
+      "     continuation",
+      "",
+      "Please revisit {==this==}{>>Needs source<<}{#c1}.",
+      "",
+      ...endmatter,
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1"]);
+    const updated = appendRoughdraftDocumentComment(markdown, {
+      message: "Another overall note.",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated.match(/^comments:$/gm)).toHaveLength(1);
+    expect(updated).toContain("- {==Item==}\n  2. ~~~text\n     continuation");
+    expect(updated).not.toContain("     ~~~");
+  });
+
+  it("requires a destination before treating a bare label as a link definition", () => {
+    const markdown = [
+      "[ref]:",
+      "2. ~~~text",
+      '   {>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}',
+      "",
+      "---",
+      "comments:",
+      "  c2:",
+      "    body: Overall note.",
+      "    by: user",
+      '    at: "2026-04-28T12:05:00.000Z"',
+      "---",
+      "",
+    ].join("\n");
+    expect(validateRoughdraftMarkdown(markdown).ok).toBe(true);
+    expect(
+      extractRoughdraftReviewIndex(markdown).items.map((item) => item.id),
+    ).toEqual(["c1", "c2"]);
+    const updated = appendRoughdraftReply(markdown, {
+      parentId: "c1",
+      id: "c3",
+      author: "user",
+      at: "2026-04-28T12:06:00.000Z",
+      message: "Added a source.",
+    });
+    expect(validateRoughdraftMarkdown(updated).ok).toBe(true);
+    expect(updated).toContain(
+      '[ref]:\n2. ~~~text\n   {>>Needs a source.<<}{id="c1" by="user" at="2026-04-28T12:00:00.000Z"}',
+    );
+    expect(updated).not.toContain("   ~~~");
+  });
+});

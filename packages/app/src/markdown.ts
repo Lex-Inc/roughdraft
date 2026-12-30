@@ -371,21 +371,126 @@ function htmlOpenerText(line: string): string {
   return rest.replace(/^[ \t]*/, "");
 }
 
-function isLinkReferenceDefinitionLine(line: string): boolean {
+function isLinkReferenceDefinitionLine(
+  line: string,
+  nextLine?: string,
+): boolean {
   const trimmed = htmlOpenerText(line);
-  return (
+  if (
     /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
       trimmed,
-    ) || /^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)
+    )
+  ) {
+    return true;
+  }
+  if (!/^\[(?:[^\]\\]|\\.){1,999}\]:[ \t]*$/.test(trimmed)) return false;
+  // A bare label is only a definition when the next line supplies the destination.
+  if (nextLine === undefined || leadingIndentColumns(nextLine) > 3)
+    return false;
+  const nextTrimmed = nextLine.replace(/^[ \t]*/, "");
+  if (/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.test(nextTrimmed)) return false;
+  if (/^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|>|<!--)/.test(nextTrimmed))
+    return false;
+  return /^(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/.test(
+    nextTrimmed,
   );
 }
 
-function isParagraphBlockLine(line: string): boolean {
+function lineAfter(text: string, newline: number): string | undefined {
+  if (newline === -1) return undefined;
+  const start = newline + 1;
+  const end = text.indexOf("\n", start);
+  const raw = text.slice(start, end === -1 ? text.length : end);
+  return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+}
+
+function tableRowColumnCount(line: string): number | null {
+  const trimmed = htmlOpenerText(line).trim();
+  if (!trimmed || !trimmed.includes("|")) return null;
+  const cells = trimmed.split("|").map((cell) => cell.trim());
+  if (cells.length > 0 && cells[0] === "") cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+  return cells.length > 0 ? cells.length : null;
+}
+
+function isTableDelimiterRow(line: string): number | null {
+  const trimmed = htmlOpenerText(line).trim();
+  if (!trimmed.includes("|")) return null;
+  const cells = trimmed.split("|").map((cell) => cell.trim());
+  if (cells.length > 0 && cells[0] === "") cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+  if (cells.length === 0) return null;
+  if (!cells.every((cell) => /^:?-{1,}:?$/.test(cell))) return null;
+  return cells.length;
+}
+
+interface TableState {
+  inTable: number | null;
+  pendingHeader: number | null;
+}
+
+function createTableState(): TableState {
+  return { inTable: null, pendingHeader: null };
+}
+
+function paragraphStateWithTables(
+  table: TableState,
+  line: string,
+  wasPreviousLineParagraph: boolean,
+  activeIndent: number,
+  nextLine: string | undefined,
+  inBlock: boolean,
+): boolean {
+  if (inBlock) {
+    table.inTable = null;
+    table.pendingHeader = null;
+    return paragraphStateForLine(
+      line,
+      wasPreviousLineParagraph,
+      activeIndent,
+      nextLine,
+    );
+  }
+  if (table.inTable !== null) {
+    if (
+      line.trim() !== "" &&
+      tableRowColumnCount(line) !== null &&
+      isTableDelimiterRow(line) === null
+    ) {
+      table.pendingHeader = null;
+      return false;
+    }
+    table.inTable = null;
+    wasPreviousLineParagraph = false;
+  }
+  if (table.pendingHeader !== null) {
+    const delimiterColumns = isTableDelimiterRow(line);
+    if (delimiterColumns !== null && delimiterColumns === table.pendingHeader) {
+      table.inTable = delimiterColumns;
+      table.pendingHeader = null;
+      return false;
+    }
+    table.pendingHeader = null;
+  }
+  const paragraph = paragraphStateForLine(
+    line,
+    wasPreviousLineParagraph,
+    activeIndent,
+    nextLine,
+  );
+  const columns = tableRowColumnCount(line);
+  if (paragraph && columns !== null && isTableDelimiterRow(line) === null) {
+    table.pendingHeader = columns;
+  }
+  return paragraph;
+}
+
+function isParagraphBlockLine(line: string, nextLine?: string): boolean {
   if (line.trim() === "") return false;
   if (isThematicBreak(line)) return false;
   const trimmed = htmlOpenerText(line);
   if (trimmed === "") return false;
-  if (isLinkReferenceDefinitionLine(line)) return false;
+  if (isLinkReferenceDefinitionLine(line, nextLine)) return false;
   if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return false;
   if (/^<!--/.test(trimmed)) return false;
@@ -406,6 +511,7 @@ function paragraphStateForLine(
   line: string,
   wasPreviousLineParagraph: boolean,
   activeIndent: number,
+  nextLine?: string,
 ): boolean {
   if (wasPreviousLineParagraph && isSetextUnderline(line, activeIndent)) {
     return false;
@@ -431,11 +537,14 @@ function paragraphStateForLine(
     // A fresh four-column indented line starts an indented code block.
     return false;
   }
-  if (wasPreviousLineParagraph && isLinkReferenceDefinitionLine(line)) {
+  if (
+    wasPreviousLineParagraph &&
+    isLinkReferenceDefinitionLine(line, nextLine)
+  ) {
     // A link reference definition cannot interrupt a paragraph.
     return true;
   }
-  return isParagraphBlockLine(line);
+  return isParagraphBlockLine(line, nextLine);
 }
 
 function isNonInterruptingOrderedMarker(line: string): boolean {
@@ -686,6 +795,32 @@ function fenceContainerEnded(line: string, fence: FenceState): boolean {
   return leadingIndentColumns(line) < fence.containerIndent;
 }
 
+function firstContentAfterContainerPrefix(
+  text: string,
+  start: number,
+  end: number,
+): number {
+  let k = start;
+  for (;;) {
+    while (k < end && (text[k] === " " || text[k] === "\t" || text[k] === "\r"))
+      k++;
+    if (k >= end) return -1;
+    if (text[k] === ">") {
+      k++;
+      if (k < end && (text[k] === " " || text[k] === "\t")) k++;
+      continue;
+    }
+    const marker = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(
+      text.slice(k, end),
+    );
+    if (marker) {
+      k += marker[0].length;
+      continue;
+    }
+    return k;
+  }
+}
+
 /** Complete CriticMarkup spans blanked (newlines kept), so a delimiter scan does not read review text as Markdown. */
 function maskCriticMarkupSpans(text: string, start = 0): string {
   const pairs: Array<[string, string]> = [
@@ -703,6 +838,7 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
   const listIndents: number[] = [];
   let htmlCommentContainerIndent: number | undefined;
   let previousLineParagraph = false;
+  const tableState = createTableState();
   let i = start;
   let atLineStart = true;
   while (i < text.length) {
@@ -711,13 +847,17 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
       const lineEnd = newline === -1 ? text.length : newline;
       const rawLine = text.slice(i, lineEnd);
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      const nextLine = lineAfter(text, newline);
       const wasPreviousLineParagraph = previousLineParagraph;
       const activeIndent =
         listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
-      previousLineParagraph = paragraphStateForLine(
+      previousLineParagraph = paragraphStateWithTables(
+        tableState,
         line,
         wasPreviousLineParagraph,
         activeIndent,
+        nextLine,
+        fence !== null || inHtmlComment || htmlBlock !== null,
       );
       if (fence) {
         if (fenceContainerEnded(line, fence)) {
@@ -920,14 +1060,11 @@ function maskCriticMarkupSpans(text: string, start = 0): string {
   while (scanLine < out.length) {
     const newline = out.indexOf("\n", scanLine);
     const lineEnd = newline === -1 ? out.length : newline;
-    let firstContent = -1;
-    for (let k = scanLine; k < lineEnd; k++) {
-      const ch = text[k] as string;
-      if (ch !== " " && ch !== "\t" && ch !== "\r") {
-        firstContent = k;
-        break;
-      }
-    }
+    const firstContent = firstContentAfterContainerPrefix(
+      text,
+      scanLine,
+      lineEnd,
+    );
     if (firstContent !== -1 && masked[firstContent]) {
       out[firstContent] = "x";
     }
@@ -949,19 +1086,24 @@ function findYamlEndmatterDelimiterMatches(
   let htmlCommentContainerIndent: number | undefined;
   let lineStart = start;
   let previousLineParagraph = false;
+  const tableState = createTableState();
 
   while (lineStart <= scan.length) {
     const newline = scan.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? scan.length : newline;
     const rawLine = scan.slice(lineStart, lineEnd);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const nextLine = lineAfter(scan, newline);
     const wasPreviousLineParagraph = previousLineParagraph;
     const activeIndent =
       listIndents.length > 0 ? listIndents[listIndents.length - 1]! : 0;
-    previousLineParagraph = paragraphStateForLine(
+    previousLineParagraph = paragraphStateWithTables(
+      tableState,
       line,
       wasPreviousLineParagraph,
       activeIndent,
+      nextLine,
+      fence !== null || inHtmlComment || htmlBlock !== null,
     );
 
     let closedFenceLine = false;
